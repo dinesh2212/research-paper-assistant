@@ -1,13 +1,115 @@
 # Research Paper Assistant
 
-A local, single-user research assistant for text-based scientific PDFs. The
-application uses retrieval-augmented generation to answer questions from selected
-papers and display source excerpts with physical PDF page references.
+[![CI](https://github.com/dinesh2212/research-paper-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/dinesh2212/research-paper-assistant/actions/workflows/ci.yml)
 
-The authoritative scope and implementation decisions are recorded in
-`PROJECT_DECISIONS.txt`. Completed work is tracked in `PROJECT_PROGRESS.txt`.
+Ask questions across your own research papers and get answers in which every
+statement cites the page it came from, or an explicit "not enough evidence"
+when the papers don't support an answer. Everything runs locally: papers,
+embeddings and the language model stay on your machine.
 
-## Current foundation
+<!-- Demo: add docs/demo.gif here (upload a paper, ask a question, open a cited page). -->
+
+**Stack:** Python 3.12 · FastAPI · SQLAlchemy + SQLite · PyMuPDF · Qdrant ·
+Ollama (`gemma4:12b` for answers, `qwen3-embedding:0.6b` for embeddings) ·
+LangChain · React + strict TypeScript (Vite) · Docker Compose · Nginx
+
+## Results so far
+
+| Check | Result | Scope |
+| --- | --- | --- |
+| Retrieval top-1 accuracy | 9/9 (100%) | Synthetic smoke baseline: 3 PDFs, 9 labelled pages ([details](evals/RETRIEVAL_BASELINE_RESULTS.md)) |
+| Retrieval hit-at-3 | 9/9 (100%) | Same baseline |
+| Excerpt-to-page match | 9/9 | Every returned excerpt matched its cited page |
+| Backend tests | 121 passing on Python 3.14 (2026-11-28) | Validation, title detection, dependency failures, retrieval diversity, timeouts, concurrent deletion |
+
+These numbers verify that the pipeline works end to end. They aren't a benchmark
+of answer quality on real papers; that evaluation is the next item on the roadmap.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["React + TypeScript UI<br/>(served by Nginx)"] -->|"/api/v1"| API["FastAPI backend"]
+
+    subgraph Ingestion
+        API -->|"upload: validate, hash, store"| DB[("SQLite<br/>papers + job queue")]
+        API --> FILES[("PDF storage<br/>UUID file names")]
+        WORKER["Ingestion worker"] -->|"poll jobs"| DB
+        WORKER -->|"extract pages<br/>(PyMuPDF), chunk"| FILES
+        WORKER -->|"embed chunks"| EMB["Ollama<br/>qwen3-embedding:0.6b"]
+        WORKER -->|"upsert vectors<br/>+ page payloads"| VEC[("Qdrant")]
+    end
+
+    subgraph Answering
+        API -->|"question + selected papers"| RET["Retrieval service"]
+        RET -->|"embed query"| EMB
+        RET -->|"filtered search, 20 candidates"| VEC
+        RET -->|"MMR: up to 8 diverse passages"| ANS["Answer service<br/>(LangChain)"]
+        ANS -->|"structured output"| LLM["Ollama<br/>gemma4:12b"]
+        ANS -->|"validate citations<br/>or abstain"| API
+    end
+```
+
+## Design decisions
+
+- **Citations are checked by the server, not trusted from the model.** The model
+  returns structured JSON: statements, each with the source IDs that support it.
+  The backend rejects missing, duplicate or unknown IDs and adds the citation
+  markers itself ([`services/answers.py`](backend/src/research_paper_assistant/services/answers.py)).
+- **Abstain instead of guessing.** Empty retrieval, or a model that finds the
+  excerpts insufficient, returns an explicit insufficient-evidence answer. An
+  abstention that still contains claims is rejected as malformed.
+- **Paper text is untrusted input.** The prompt treats titles and excerpts as
+  evidence, never as instructions, which guards against prompt injection hidden
+  inside PDFs.
+- **Diverse evidence, not just the top hits.** Retrieval takes 20 candidates and
+  uses maximal marginal relevance (relevance weight 0.7) to select up to 8
+  passages, so one repetitive section can't crowd out the rest.
+- **Crash-safe, idempotent ingestion.** Jobs live in a durable SQLite queue;
+  interrupted jobs are requeued at startup. Chunk IDs are deterministic (UUID5 of
+  paper, page and position), and stale vectors are removed before each write, so
+  retries never create duplicates.
+- **Citations point to physical pages.** Text is extracted and chunked within
+  each PDF page, so every passage maps to a 1-based page number. Unicode is
+  normalized with NFC rather than NFKC, which keeps `x²` and `H₂O` intact.
+- **Readable titles.** Titles come from PDF metadata, then a distinct first-page
+  heading, and only then the file name, so `2405.01234v2.pdf` still shows its
+  real title in citations.
+- **No deadlocks between search and deletion.** Retrieval takes per-paper locks in
+  sorted order before reading, so overlapping requests and deletions can't
+  deadlock or return vectors from a half-deleted paper.
+- **Fail loudly, never lose evidence silently.** Ollama truncation is disabled,
+  embeddings are checked for count, dimension and finite non-zero values, and
+  retrieved payloads are integrity-checked before use.
+- **Local-first by design.** Unpublished papers never leave the machine; the
+  models run in Ollama on the host GPU.
+
+## Limitations and roadmap
+
+Current limitations:
+
+- Single user, single backend process (SQLite and in-process locks).
+- Dense vector search only; no keyword (hybrid) search or reranker yet.
+- Evaluation is a small synthetic smoke test; answers aren't scored yet.
+- Chunk sizes use a 4-characters-per-token estimate, not the model tokenizer.
+- No OCR: scanned PDFs are rejected; figures and tables aren't interpreted.
+- No streaming answers or conversation history.
+- The packaged setup assumes Linux with Docker host networking and a local GPU.
+
+Planned next:
+
+1. Evaluation on real papers: retrieval, grounding, citation accuracy and
+   abstention, with an LLM judge checked against hand labels.
+2. Hybrid search and reranking, measured against that evaluation.
+3. Paper comparison and literature review as a tool-calling agent.
+4. An MCP server so desktop AI assistants can query the paper library.
+5. Tracing with latency and cost per query, and an optional hosted-model mode.
+
+The project's starting plan is in [`docs/original-plan.pdf`](docs/original-plan.pdf).
+It predates the build: cloud options it mentions, such as AWS and S3, aren't
+implemented.
+
+## Feature list
 
 The backend provides:
 
@@ -19,6 +121,7 @@ The backend provides:
 - liveness and readiness endpoints
 - validated PDF upload with configurable size limits
 - generated-name local PDF storage and SHA-256 duplicate detection
+- paper titles from PDF metadata or the first-page heading, with a file-name fallback
 - persistent paper metadata and ingestion-job state
 - paper listing, detail, and deletion endpoints
 - automatic page-preserving text extraction, chunking, and batched local embeddings
@@ -171,7 +274,9 @@ Uploads must have a `.pdf` filename, a PDF content type, a valid PDF signature,
 and a readable PDF structure. Password-protected, corrupt, duplicate, and
 oversized files are rejected. The default upload limit is 50 MiB and can be
 changed with `MAX_PDF_SIZE_BYTES`. User filenames are retained only as metadata;
-stored files always use generated UUID names.
+stored files always use generated UUID names. The paper title is taken from the
+PDF's metadata title when it looks real, otherwise from a first-page heading at
+least 20% larger than the body text, and otherwise from the file name.
 
 ## Paper ingestion
 
@@ -328,6 +433,11 @@ Implementation references: [Qwen query instructions](https://github.com/QwenLM/Q
 and the [Qdrant query API](https://api.qdrant.tech/api-reference/search/query-points).
 
 ## Quality checks
+
+The same checks run in GitHub Actions on every push to `main` and every pull
+request, with the backend tested on Python 3.12 and 3.14 and both Docker images
+built ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Run them locally
+before pushing:
 
 ```bash
 uv run ruff format --check .

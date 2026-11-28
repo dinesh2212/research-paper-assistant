@@ -2,8 +2,10 @@
 
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid5
 
 import pymupdf
@@ -120,3 +122,93 @@ def chunk_pages(
                 break
             start = max(start + 1, end - overlap)
     return chunks
+
+
+_PLACEHOLDER_TITLES = {"untitled", "title", "no title", "unknown", "abstract", "paper"}
+_FILE_LIKE = re.compile(r"\.(pdf|docx?|tex|dvi|ps|rtf)$", re.IGNORECASE)
+_ARXIV_ID = re.compile(r"^(arxiv:)?\d{4}\.\d{4,5}(v\d+)?$", re.IGNORECASE)
+_DOI = re.compile(r"^10\.\d{4,9}/\S+$", re.IGNORECASE)
+_WORD = re.compile(r"[^\W\d_]{2,}")
+
+
+def clean_title(candidate: str | None) -> str | None:
+    """Return a normalized title, or None when the text looks like a placeholder."""
+
+    if not candidate:
+        return None
+    title = " ".join(normalize_text(candidate).split()).strip(" .,:;-")
+    lowered = title.lower()
+    if (
+        not 4 <= len(title) <= 300
+        or lowered in _PLACEHOLDER_TITLES
+        or lowered.startswith(("microsoft word -", "doi:", "doi "))
+        or "://" in title
+        or _FILE_LIKE.search(title)
+        or _ARXIV_ID.match(title)
+        or _DOI.match(title)
+        or len(_WORD.findall(title)) < 2
+    ):
+        return None
+    return title
+
+
+def _first_page_heading(page: Any) -> str | None:
+    """Find the largest horizontal text near the top of page 1, if it stands out.
+
+    The heading must be at least 20% larger than the dominant body font, so
+    uniformly typeset pages (and rotated margin stamps such as arXiv IDs) never
+    produce a title.
+    """
+
+    data: dict[str, Any] = page.get_text("dict", sort=True)
+    lines: list[tuple[float, float, float, str]] = []
+    characters_by_size: Counter[float] = Counter()
+    for block in data.get("blocks", []):
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines", []):
+            direction = line.get("dir", (1.0, 0.0))
+            if abs(direction[0] - 1.0) > 0.01 or abs(direction[1]) > 0.01:
+                continue
+            spans = [span for span in line.get("spans", []) if span.get("text", "").strip()]
+            if not spans:
+                continue
+            for span in spans:
+                characters_by_size[round(float(span["size"]), 1)] += len(span["text"].strip())
+            size = round(max(float(span["size"]) for span in spans), 1)
+            top_y, bottom_y = float(line["bbox"][1]), float(line["bbox"][3])
+            # Font changes can split a single word into multiple spans (small caps).
+            # Keep the PDF's own spaces, including whitespace-only spans.
+            text = "".join(span.get("text", "") for span in line.get("spans", []))
+            lines.append((size, top_y, bottom_y, text))
+    if not lines:
+        return None
+    body_size = characters_by_size.most_common(1)[0][0]
+    upper_half = float(page.rect.height) / 2
+    candidates = [line for line in lines if line[1] < upper_half and line[0] >= body_size * 1.2]
+    if not candidates:
+        return None
+    heading_size = max(line[0] for line in candidates)
+    heading_lines = sorted(
+        (line for line in candidates if abs(line[0] - heading_size) < 0.6),
+        key=lambda line: line[1],
+    )
+    selected = [heading_lines[0]]
+    for line in heading_lines[1:]:
+        # Stop at the first large vertical gap: later lines belong to other headings.
+        if line[1] - selected[-1][2] > heading_size * 1.5:
+            break
+        selected.append(line)
+    return clean_title(" ".join(line[3] for line in selected))
+
+
+def detect_title(document: Any) -> str | None:
+    """Prefer usable PDF metadata, then a distinct first-page heading."""
+
+    metadata = document.metadata or {}
+    title = clean_title(str(metadata.get("title") or ""))
+    if title is not None:
+        return title
+    if document.page_count < 1:
+        return None
+    return _first_page_heading(document.load_page(0))
