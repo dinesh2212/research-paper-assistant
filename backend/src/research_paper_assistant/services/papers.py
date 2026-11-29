@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from research_paper_assistant.db import Database
 from research_paper_assistant.models import IngestionJob, Paper
+from research_paper_assistant.services.extraction import detect_title
 from research_paper_assistant.services.indexing import IndexingError, QdrantStore
 
 
@@ -100,7 +101,7 @@ class PaperService:
     async def create_paper(self, upload: UploadFile) -> Paper:
         """Validate, store, and persist one PDF upload."""
 
-        original_filename, title = self._validate_upload_metadata(upload)
+        original_filename, filename_title = self._validate_upload_metadata(upload)
         paper_id = uuid4()
         temporary_path = self._temporary_root / f"{paper_id}.upload"
         stored_filename = f"{paper_id}.pdf"
@@ -113,7 +114,11 @@ class PaperService:
                 temporary_path,
             )
             await self._ensure_not_duplicate(digest)
-            page_count = await to_thread.run_sync(self._validate_pdf_document, temporary_path)
+            page_count, detected_title = await to_thread.run_sync(
+                self._validate_pdf_document, temporary_path
+            )
+            # PDF metadata or the first-page heading beats a file name like "2405.01234v2".
+            title = (detected_title or filename_title)[:500]
             await to_thread.run_sync(temporary_path.replace, destination)
 
             paper = Paper(
@@ -272,7 +277,7 @@ class PaperService:
         return digest.hexdigest(), total
 
     @staticmethod
-    def _validate_pdf_document(path: Path) -> int:
+    def _validate_pdf_document(path: Path) -> tuple[int, str | None]:
         try:
             with pymupdf.open(path) as document:  # type: ignore[no-untyped-call]
                 if document.needs_pass:
@@ -281,7 +286,11 @@ class PaperService:
                 if page_count < 1:
                     raise InvalidPdfError("The PDF contains no pages")
                 document.load_page(0)
-                return page_count
+                try:
+                    title = detect_title(document)
+                except Exception:  # noqa: BLE001 - a title is optional; never reject an upload
+                    title = None
+                return page_count, title
         except InvalidPdfError:
             raise
         except (pymupdf.EmptyFileError, pymupdf.FileDataError) as exc:

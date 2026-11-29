@@ -10,6 +10,8 @@ from research_paper_assistant.services.extraction import (
     ExtractionError,
     PageText,
     chunk_pages,
+    clean_title,
+    detect_title,
     extract_pages,
     normalize_text,
 )
@@ -87,3 +89,98 @@ def test_invalid_chunk_configuration_is_rejected() -> None:
         chunk_pages(uuid4(), [], 100, 100)
     with pytest.raises(ValueError, match="CHUNK_OVERLAP_TOKENS"):
         Settings(chunk_tokens=100, chunk_overlap_tokens=100)
+
+
+BODY_LINES = [
+    "We study grounded question answering over scientific papers in detail.",
+    "Our method retrieves passages and validates every citation it returns.",
+    "Experiments cover three domains and report retrieval and answer quality.",
+]
+
+
+def write_paper(
+    path: Path,
+    headings: list[tuple[str, float]],
+    metadata_title: str = "",
+    stamp: str = "",
+) -> None:
+    with pymupdf.open() as doc:  # type: ignore[no-untyped-call]
+        page = doc.new_page()
+        y = 90.0
+        for text, size in headings:
+            page.insert_text((72, y), text, fontsize=size)
+            y += size * 1.3
+        y += 24
+        for line in BODY_LINES:
+            page.insert_text((72, y), line, fontsize=10)
+            y += 14
+        if stamp:
+            page.insert_text((30, 600), stamp, fontsize=20, rotate=90)
+        if metadata_title:
+            doc.set_metadata({"title": metadata_title})
+        doc.save(path)
+
+
+def detect(path: Path) -> str | None:
+    with pymupdf.open(path) as doc:  # type: ignore[no-untyped-call]
+        return detect_title(doc)
+
+
+def test_title_prefers_usable_pdf_metadata(tmp_path: Path) -> None:
+    path = tmp_path / "2405.01234v2.pdf"
+    write_paper(
+        path, [("A Different Heading Here", 18)], metadata_title="Attention Is All You Need"
+    )
+    assert detect(path) == "Attention Is All You Need"
+
+
+@pytest.mark.parametrize(
+    "junk",
+    [
+        "Untitled",
+        "Microsoft Word - draft.docx",
+        "paper_final.pdf",
+        "2405.01234v2",
+        "doi:10.1/x",
+        "10.1234/example.paper",
+    ],
+)
+def test_placeholder_metadata_falls_back_to_first_page_heading(tmp_path: Path, junk: str) -> None:
+    path = tmp_path / "paper.pdf"
+    write_paper(path, [("Grounded Answers for Research Papers", 18)], metadata_title=junk)
+    assert detect(path) == "Grounded Answers for Research Papers"
+
+
+def test_multi_line_heading_is_joined(tmp_path: Path) -> None:
+    path = tmp_path / "paper.pdf"
+    write_paper(path, [("Citation-Grounded Retrieval", 18), ("for Scientific Literature", 18)])
+    assert detect(path) == "Citation-Grounded Retrieval for Scientific Literature"
+
+
+def test_small_caps_heading_preserves_words_and_spaces(tmp_path: Path) -> None:
+    path = tmp_path / "small-caps.pdf"
+    with pymupdf.open() as document:  # type: ignore[no-untyped-call]
+        page = document.new_page()
+        x = 72.0
+        for text, size in [("B", 18), ("LOCK", 14), (" ", 18), ("D", 18), ("IFFUSION", 14)]:
+            page.insert_text((x, 90), text, fontsize=size)
+            x += float(pymupdf.get_text_length(text, fontsize=size))
+        for index, text in enumerate(BODY_LINES):
+            page.insert_text((72, 150 + index * 14), text, fontsize=10)
+        document.save(path)
+    assert detect(path) == "BLOCK DIFFUSION"
+
+
+def test_uniform_text_and_rotated_stamps_produce_no_title(tmp_path: Path) -> None:
+    uniform = tmp_path / "uniform.pdf"
+    write_paper(uniform, [])
+    assert detect(uniform) is None
+    stamped = tmp_path / "stamped.pdf"
+    write_paper(stamped, [], stamp="arXiv:2405.01234v2 [cs.CL] 1 May 2024")
+    assert detect(stamped) is None
+
+
+def test_clean_title_normalizes_whitespace_and_rejects_short_text() -> None:
+    assert clean_title("  Learning   to  Rank\n Papers. ") == "Learning to Rank Papers"
+    assert clean_title("abc") is None
+    assert clean_title(None) is None

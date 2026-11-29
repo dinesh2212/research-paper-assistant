@@ -10,6 +10,7 @@ import pytest
 from research_paper_assistant.core.config import Settings
 from research_paper_assistant.db import Database
 from research_paper_assistant.models import IngestionJob, Paper
+from research_paper_assistant.services import papers
 from sqlalchemy import func, select
 
 
@@ -37,6 +38,37 @@ async def upload_pdf(
         "/api/v1/papers",
         files={"file": (filename, make_pdf() if content is None else content, content_type)},
     )
+
+
+async def test_upload_uses_pdf_metadata_title_over_filename(
+    client: httpx.AsyncClient,
+) -> None:
+    document = pymupdf.open()  # type: ignore[no-untyped-call]
+    try:
+        document.new_page().insert_text((72, 72), "Body text")
+        document.set_metadata({"title": "Grounded Answers for Research Papers"})
+        pdf = bytes(document.tobytes())  # type: ignore[no-untyped-call]
+    finally:
+        document.close()  # type: ignore[no-untyped-call]
+
+    response = await upload_pdf(client, pdf, "2405.01234v2.pdf")
+
+    assert response.status_code == 201
+    assert response.json()["title"] == "Grounded Answers for Research Papers"
+    assert response.json()["original_filename"] == "2405.01234v2.pdf"
+
+
+async def test_title_detection_failure_falls_back_to_filename(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail_detection(_: Any) -> None:
+        raise RuntimeError("Unreadable title layout")
+
+    monkeypatch.setattr(papers, "detect_title", fail_detection)
+    response = await upload_pdf(client, filename="fallback-title.pdf")
+
+    assert response.status_code == 201
+    assert response.json()["title"] == "fallback-title"
 
 
 async def test_upload_list_detail_and_delete_paper(

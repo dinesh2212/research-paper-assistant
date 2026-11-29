@@ -40,6 +40,8 @@ testpaths = ["backend/tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# Local upgrade handover copies are reference files, not application source.
+extend-exclude = ["update"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC", "SIM"]
