@@ -96,5 +96,25 @@ jobs:
       - name: Build backend image
         run: docker build --file backend/Dockerfile --tag research-paper-assistant-backend:ci .
 
+      - name: Smoke test backend image as its application user
+        run: |
+          docker run --rm -i --network none --entrypoint python research-paper-assistant-backend:ci - <<'PY'
+          import asyncio
+          import sys
+
+          from research_paper_assistant.db import Database
+          from research_paper_assistant.main import app
+
+          async def check():
+              database = Database("sqlite+aiosqlite:///:memory:")
+              try:
+                  await database.initialize()
+              finally:
+                  await database.close()
+
+          asyncio.run(check())
+          print(f"{app.title}: imports and async database passed on Python {sys.version}")
+          PY
+
       - name: Build frontend image
         run: docker build --tag research-paper-assistant-frontend:ci frontend

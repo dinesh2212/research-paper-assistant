@@ -17,7 +17,7 @@ dependencies = [
     "pydantic-settings>=2.10.1",
     "pymupdf>=1.28.2",
     "python-multipart>=0.0.32",
-    "sqlalchemy>=2.0.41",
+    "sqlalchemy[asyncio]>=2.0.41",
     "uvicorn[standard]>=0.35.0",
 ]
 

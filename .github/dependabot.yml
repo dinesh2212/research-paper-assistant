@@ -17,12 +17,21 @@ updates:
     groups:
       frontend-dependencies:
         patterns: ["*"]
+    # typescript-eslint currently supports TypeScript >=4.8.4 <6.1.0.
+    # Revisit this bound when its peer dependency range expands.
+    ignore:
+      - dependency-name: typescript
+        versions: [">=6.1.0"]
 
   # Base images in backend/Dockerfile and frontend/Dockerfile
   - package-ecosystem: docker
     directories: ["/backend", "/frontend"]
     schedule:
       interval: weekly
+    # Match the application's requires-python upper bound.
+    ignore:
+      - dependency-name: python
+        versions: [">=3.15"]
 
   # The Qdrant image pinned in compose.yaml
   - package-ecosystem: docker-compose

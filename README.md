@@ -436,7 +436,8 @@ and the [Qdrant query API](https://api.qdrant.tech/api-reference/search/query-po
 
 The same checks run in GitHub Actions on every push to `main` and every pull
 request, with the backend tested on Python 3.12 and 3.14 and both Docker images
-built ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Run them locally
+built, with a backend container smoke test for application imports and the async
+database ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Run them locally
 before pushing:
 
 ```bash
