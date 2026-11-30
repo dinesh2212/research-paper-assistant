@@ -405,7 +405,8 @@ deduplication/diversity selection), and `sources`. Each source contains:
 - `page_number`: physical 1-based PDF page position
 - `chunk_id`: stable indexed chunk UUID
 - `excerpt`: the full normalized indexed chunk text
-- `score`: original dense cosine similarity, not an answer confidence score
+- `score`: dense cosine similarity by default; optional retrieval modes return
+  fused, reranked, or reference-weighted relevance instead. It is not answer confidence.
 
 Sources appear in MMR selection order, so scores need not be descending.
 Vectors are used internally and are not included in the public response.

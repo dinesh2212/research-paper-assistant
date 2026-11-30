@@ -89,6 +89,7 @@ raised Recall@5 from X to Y at Z ms added latency".
   scores returned in sources are scaled RRF or reranker scores, not cosine similarities.
 - Heading detection is heuristic (font size, bold, numbering). Spot-check the `section`
   values of a few papers with the debug retrieval endpoint before trusting the section run.
-- Whether TEI supports `bge-reranker-v2-m3` was not verified when this was written; the
-  TEI README lists `bge-reranker-large` and `bge-reranker-base`. If v2-m3 fails to load,
-  use `RERANKER_MODEL=BAAI/bge-reranker-base`.
+- The CPU TEI 1.9 image loaded `bge-reranker-v2-m3` and passed the adapter's synthetic
+  relevance check in [CI](https://github.com/dinesh2212/research-paper-assistant/actions/runs/46352373981).
+  This verifies startup and request compatibility, not quality on real papers.
+  Check loading and latency again when changing the model or hardware.
