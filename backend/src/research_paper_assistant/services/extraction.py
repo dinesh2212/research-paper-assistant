@@ -27,6 +27,8 @@ class TextChunk:
     page_number: int
     chunk_index: int
     text: str
+    section: str | None = None
+    is_references: bool = False
 
 
 def normalize_text(text: str) -> str:

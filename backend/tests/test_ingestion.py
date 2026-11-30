@@ -176,6 +176,31 @@ def two_page_pdf() -> bytes:
         return bytes(doc.tobytes())
 
 
+async def test_reindex_on_start_requeues_and_indexes_ready_papers(runtime: Runtime) -> None:
+    paper_id = await runtime.upload(two_page_pdf())
+    await runtime.worker.process(paper_id)
+    await runtime.assert_state(paper_id, "ready")
+    original_calls = runtime.remote.embed_calls
+    runtime.worker.settings.reindex_on_start = True
+    runtime.remote.embedding_started.clear()
+    runtime.remote.embedding_gate.clear()
+    await runtime.worker.start()
+    try:
+        await asyncio.wait_for(runtime.remote.embedding_started.wait(), timeout=2)
+        await runtime.assert_state(paper_id, "processing")
+        runtime.remote.embedding_gate.set()
+        for _ in range(200):
+            if (await runtime.papers.get_paper(paper_id)).status == "ready":
+                break
+            await asyncio.sleep(0.01)
+        await runtime.assert_state(paper_id, "ready")
+        assert runtime.remote.embed_calls > original_calls
+        assert len(runtime.remote.points) == 2
+    finally:
+        runtime.remote.embedding_gate.set()
+        await runtime.worker.stop()
+
+
 async def test_ingestion_stores_citations_and_deletion_is_scoped(runtime: Runtime) -> None:
     paper_id = await runtime.upload(two_page_pdf())
     other_id = await runtime.upload(make_pdf("Unrelated paper"))
