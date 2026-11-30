@@ -20,7 +20,7 @@ LangChain · React + strict TypeScript (Vite) · Docker Compose · Nginx
 | Retrieval top-1 accuracy | 9/9 (100%) | Synthetic smoke baseline: 3 PDFs, 9 labelled pages ([details](evals/RETRIEVAL_BASELINE_RESULTS.md)) |
 | Retrieval hit-at-3 | 9/9 (100%) | Same baseline |
 | Excerpt-to-page match | 9/9 | Every returned excerpt matched its cited page |
-| Backend tests | 121 passing on Python 3.14 (2026-11-28) | Validation, title detection, dependency failures, retrieval diversity, timeouts, concurrent deletion |
+| Backend tests | 184 passing on Python 3.14 (2026-11-29) | Validation, evaluation metrics, hybrid retrieval, token budgets, retries and concurrent deletion |
 
 These numbers verify that the pipeline works end to end. They aren't a benchmark
 of answer quality on real papers; that evaluation is the next item on the roadmap.
@@ -89,7 +89,7 @@ flowchart LR
 Current limitations:
 
 - Single user, single backend process (SQLite and in-process locks).
-- Dense vector search only; no keyword (hybrid) search or reranker yet.
+- Retrieval-quality options are experimental; real-paper quality gains are not measured yet.
 - Evaluation is a small synthetic smoke test; answers aren't scored yet.
 - Chunk sizes use a 4-characters-per-token estimate, not the model tokenizer.
 - No OCR: scanned PDFs are rejected; figures and tables aren't interpreted.
@@ -100,7 +100,7 @@ Planned next:
 
 1. Evaluation on real papers: retrieval, grounding, citation accuracy and
    abstention, with an LLM judge checked against hand labels.
-2. Hybrid search and reranking, measured against that evaluation.
+2. Measure hybrid search and reranking against that evaluation.
 3. Paper comparison and literature review as a tool-calling agent.
 4. An MCP server so desktop AI assistants can query the paper library.
 5. Tracing with latency and cost per query, and an optional hosted-model mode.
@@ -320,6 +320,12 @@ finish before a paper becomes ready.
 both development and Compose. If changing embedding models, use a new collection
 and rebuild the library; never mix embeddings from different models even if
 their dimensions match. The app does not migrate existing indexes automatically.
+
+Hybrid BM25 + dense search, optional reranking, section-aware chunking, and real
+tokenizer counts are available with the baseline settings retained by default.
+See [`evals/ABLATIONS.md`](evals/ABLATIONS.md) for configuration and re-indexing.
+The [`evaluation harness`](evals/README.md) records retrieval, citation, answer,
+abstention, and latency metrics against a human-verified question set.
 
 Failed jobs retain their original PDF and error. After resolving the problem:
 

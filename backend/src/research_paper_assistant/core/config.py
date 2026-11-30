@@ -45,10 +45,35 @@ class Settings(BaseSettings):
     ingestion_poll_seconds: float = Field(default=1.0, gt=0, le=60)
     retrieval_debug_enabled: bool = False
 
+    # Retrieval-quality options (Upgrade D). Defaults reproduce the original
+    # pipeline exactly, so each option can be measured against that baseline.
+    # Changing index_schema, chunking_strategy or chunk_tokenizer changes what is
+    # stored: use a new QDRANT_COLLECTION and set REINDEX_ON_START once.
+    index_schema: Literal["dense", "hybrid"] = "dense"
+    retrieval_mode: Literal["dense", "hybrid"] = "dense"
+    retrieval_candidates: int = Field(default=20, ge=1, le=100)
+    chunking_strategy: Literal["page", "section"] = "page"
+    chunk_tokenizer: str = Field(default="estimate", min_length=1)
+    references_weight: float = Field(default=1.0, gt=0, le=1)
+    reranker_enabled: bool = False
+    reranker_url: str = "http://127.0.0.1:8081"
+    reranker_candidates: int = Field(default=20, ge=1, le=100)
+    reranker_batch_size: int = Field(default=32, ge=1, le=256)
+    reindex_on_start: bool = False
+    retrieval_timeout_seconds: float = Field(default=30, gt=0, le=300)
+
     @model_validator(mode="after")
     def validate_chunk_overlap(self) -> Self:
         if self.chunk_overlap_tokens >= self.chunk_tokens:
             raise ValueError("CHUNK_OVERLAP_TOKENS must be smaller than CHUNK_TOKENS")
+        return self
+
+    @model_validator(mode="after")
+    def validate_retrieval_options(self) -> Self:
+        if self.retrieval_mode == "hybrid" and self.index_schema != "hybrid":
+            raise ValueError("RETRIEVAL_MODE=hybrid requires INDEX_SCHEMA=hybrid")
+        if self.reranker_candidates > self.retrieval_candidates:
+            raise ValueError("RERANKER_CANDIDATES must not exceed RETRIEVAL_CANDIDATES")
         return self
 
     health_timeout_seconds: float = Field(default=3.0, gt=0, le=30)

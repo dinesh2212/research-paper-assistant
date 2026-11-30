@@ -18,7 +18,8 @@ from research_paper_assistant.services.health import HealthChecker, HealthServic
 from research_paper_assistant.services.indexing import OllamaEmbedder, QdrantStore
 from research_paper_assistant.services.ingestion import IngestionWorker
 from research_paper_assistant.services.papers import PaperService
-from research_paper_assistant.services.retrieval import RetrievalService
+from research_paper_assistant.services.reranking import TeiReranker
+from research_paper_assistant.services.retrieval import RetrievalOptions, RetrievalService
 
 
 def create_app(
@@ -56,6 +57,7 @@ def create_app(
                 app_settings.qdrant_url,
                 app_settings.qdrant_collection,
                 app_settings.embedding_dimensions,
+                schema=app_settings.index_schema,
             )
             runtime_paper_service = PaperService(
                 database=database,
@@ -81,6 +83,20 @@ def create_app(
                 runtime_paper_service,
                 ingestion_worker.embedder,
                 vectors,
+                timeout_seconds=app_settings.retrieval_timeout_seconds,
+                options=RetrievalOptions(
+                    mode=app_settings.retrieval_mode,
+                    candidates=app_settings.retrieval_candidates,
+                    reranker=TeiReranker(
+                        indexing_client,
+                        app_settings.reranker_url,
+                        app_settings.reranker_batch_size,
+                    )
+                    if app_settings.reranker_enabled
+                    else None,
+                    rerank_candidates=app_settings.reranker_candidates,
+                    references_weight=app_settings.references_weight,
+                ),
             )
             application.state.answer_service = answer_service or AnswerService(
                 application.state.retrieval_service,

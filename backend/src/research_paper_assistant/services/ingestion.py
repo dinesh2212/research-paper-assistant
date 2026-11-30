@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from contextlib import suppress
+from pathlib import Path
 from uuid import UUID
 
 from anyio import to_thread
@@ -11,9 +12,16 @@ from sqlalchemy import select, update
 from research_paper_assistant.core.config import Settings
 from research_paper_assistant.db import Database
 from research_paper_assistant.models import IngestionJob, Paper
-from research_paper_assistant.services.extraction import ExtractionError, chunk_pages, extract_pages
+from research_paper_assistant.services.extraction import (
+    ExtractionError,
+    PageText,
+    TextChunk,
+    extract_pages,
+)
 from research_paper_assistant.services.indexing import IndexingError, OllamaEmbedder, QdrantStore
 from research_paper_assistant.services.papers import PaperNotFoundError, PaperService
+from research_paper_assistant.services.sections import chunk_document, detect_headings
+from research_paper_assistant.services.tokens import load_tokenizer
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +43,18 @@ class IngestionWorker:
         self._task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
-        """Requeue work interrupted by a previous process before starting the worker."""
+        """Requeue work interrupted by a previous process before starting the worker.
+
+        With REINDEX_ON_START, ready papers are requeued too, so a new collection,
+        index schema or chunking strategy gets every paper re-indexed once.
+        """
 
         async with self.database.session() as session:
+            if self.settings.reindex_on_start:
+                await session.execute(
+                    update(Paper).where(Paper.status == "ready").values(status="pending")
+                )
+                logger.warning("REINDEX_ON_START is set: all ready papers were requeued")
             await session.execute(
                 update(Paper)
                 .where(Paper.status == "processing")
@@ -105,6 +122,21 @@ class IngestionWorker:
             )
             await session.commit()
 
+    def _chunk(self, paper_id: UUID, path: Path, pages: list[PageText]) -> list[TextChunk]:
+        """Chunk with the configured strategy; the defaults reproduce chunk_pages."""
+
+        headings = (
+            detect_headings(path, pages) if self.settings.chunking_strategy == "section" else None
+        )
+        return chunk_document(
+            paper_id,
+            pages,
+            self.settings.chunk_tokens,
+            self.settings.chunk_overlap_tokens,
+            headings=headings,
+            tokenizer=load_tokenizer(self.settings.chunk_tokenizer),
+        )
+
     async def process(self, paper_id: UUID) -> None:
         """Index one paper, keeping the paper and job states in the same transaction."""
 
@@ -121,11 +153,7 @@ class IngestionWorker:
                 await self.vectors.delete_paper(str(paper_id))
                 pages = await to_thread.run_sync(extract_pages, self.papers.stored_path(paper))
                 chunks = await to_thread.run_sync(
-                    chunk_pages,
-                    paper_id,
-                    pages,
-                    self.settings.chunk_tokens,
-                    self.settings.chunk_overlap_tokens,
+                    self._chunk, paper_id, self.papers.stored_path(paper), pages
                 )
                 await self.vectors.ensure_collection()
                 size = self.settings.embedding_batch_size
