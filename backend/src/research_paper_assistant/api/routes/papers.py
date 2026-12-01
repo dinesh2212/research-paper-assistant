@@ -3,10 +3,12 @@
 from typing import Annotated
 from uuid import UUID
 
+from anyio import to_thread
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 
 from research_paper_assistant.api.dependencies import get_paper_service
-from research_paper_assistant.schemas.papers import PaperDetail, PaperSummary
+from research_paper_assistant.schemas.papers import PageTextResponse, PaperDetail, PaperSummary
+from research_paper_assistant.services.extraction import ExtractionError, extract_pages
 from research_paper_assistant.services.papers import (
     DuplicatePaperError,
     InvalidPdfError,
@@ -77,6 +79,45 @@ async def get_paper(
     except PaperNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return PaperDetail.model_validate(paper)
+
+
+@router.get("/{paper_id}/pages/{page_number}", response_model=PageTextResponse)
+async def get_page_text(
+    paper_id: UUID,
+    page_number: int,
+    paper_service: Annotated[PaperService, Depends(get_paper_service)],
+) -> PageTextResponse:
+    """Return the extracted text of one page of a ready paper (read-only)."""
+
+    # Keep the stored PDF alive until its text has been copied.
+    async with paper_service.paper_lock(paper_id):
+        try:
+            paper = await paper_service.get_paper(paper_id)
+        except PaperNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        if paper.status != "ready":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=f"Paper is {paper.status}, not ready"
+            )
+        if not 1 <= page_number <= paper.page_count:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Page {page_number} is outside 1-{paper.page_count}",
+            )
+        try:
+            pages = await to_thread.run_sync(extract_pages, paper_service.stored_path(paper))
+        except ExtractionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+            ) from exc
+        text = next((page.text for page in pages if page.page_number == page_number), "")
+        return PageTextResponse(
+            paper_id=paper_id,
+            paper_title=paper.title,
+            page_number=page_number,
+            page_count=paper.page_count,
+            text=text,
+        )
 
 
 @router.delete("/{paper_id}", status_code=status.HTTP_204_NO_CONTENT)
