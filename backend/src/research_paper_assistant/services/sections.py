@@ -11,7 +11,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 from uuid import UUID, uuid5
 
 import pymupdf
@@ -22,6 +22,7 @@ from research_paper_assistant.services.extraction import (
     TextChunk,
     chunk_pages,
     normalize_text,
+    ordered_text_blocks,
 )
 
 KNOWN_SECTIONS = {
@@ -109,8 +110,8 @@ def _read_lines(path: Path, page_numbers: set[int]) -> list[_Line]:
             for index in range(document.page_count):
                 if index + 1 not in page_numbers:
                     continue
-                data: dict[str, Any] = document.load_page(index).get_text("dict", sort=True)
-                for block in data.get("blocks", []):
+                # Same order as the page text, so heading offsets line up.
+                for block in ordered_text_blocks(document.load_page(index)):
                     for line in block.get("lines", []):
                         spans = [s for s in line.get("spans", []) if str(s.get("text", "")).strip()]
                         if not spans:
