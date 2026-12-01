@@ -163,3 +163,24 @@ def test_detect_headings_from_pdf_fonts(tmp_path: Path) -> None:
 
 def test_estimate_tokenizer_needs_no_download() -> None:
     assert load_tokenizer("estimate") is None
+
+
+def test_headings_in_the_right_column_line_up_with_the_page_text(tmp_path: Path) -> None:
+    path = tmp_path / "two-column-headings.pdf"
+    with pymupdf.open() as doc:  # type: ignore[no-untyped-call]
+        page = doc.new_page(width=612, height=792)
+        for column, x in (("left", 54), ("right", 318)):
+            for row in range(8):
+                page.insert_text(
+                    (x, 120 + row * 14), f"Body text in the {column} column {row}.", fontsize=10
+                )
+        page.insert_text((318, 260), "2 Method", fontsize=12, fontname="hebo")
+        page.insert_text((318, 280), "We train the model here.", fontsize=10)
+        doc.save(path)
+    pages = extract_pages(path)
+    (heading,) = detect_headings(path, pages)
+    text = pages[0].text
+    assert heading.title == "2 Method"
+    assert text[heading.offset :].startswith("2 Method We train the model here.")
+    # The left column is read first, so the heading sits after all of it.
+    assert text.index("left column 7") < heading.offset

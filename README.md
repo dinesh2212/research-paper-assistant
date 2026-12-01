@@ -20,7 +20,7 @@ LangChain · React + strict TypeScript (Vite) · Docker Compose · Nginx
 | Retrieval top-1 accuracy | 9/9 (100%) | Synthetic smoke baseline: 3 PDFs, 9 labelled pages ([details](evals/RETRIEVAL_BASELINE_RESULTS.md)) |
 | Retrieval hit-at-3 | 9/9 (100%) | Same baseline |
 | Excerpt-to-page match | 9/9 | Every returned excerpt matched its cited page |
-| Backend tests | 184 passing on Python 3.14 (2026-11-29) | Validation, evaluation metrics, hybrid retrieval, token budgets, retries and concurrent deletion |
+| Backend tests | 259 passing on Python 3.14 (2026-12-01) | Validation, evaluation metrics, hybrid retrieval, token budgets, retries and concurrent deletion |
 
 These numbers verify that the pipeline works end to end. They aren't a benchmark
 of answer quality on real papers; that evaluation is the next item on the roadmap.
@@ -312,6 +312,14 @@ physical PDF page. Citation page numbers are 1-based PDF page positions, not
 printed page labels. Completely scanned or text-empty documents fail with an
 OCR explanation. Blank and image-only pages in mixed PDFs are skipped; only
 extractable text is indexed. There is no OCR or figure interpretation.
+
+Each page is read in reading order, one text block (paragraph) at a time. On a
+two-column page, blocks that span both columns (the title, wide figures and
+tables, footers) divide the page into bands, and each band is read left column
+first, then right, so lines from the two columns are never interleaved. Pages
+that are not two-column are read top to bottom. Papers indexed before this
+change keep their old text until they are re-indexed (set `REINDEX_ON_START=true`
+for one restart).
 
 Initial chunk sizes use a **character-based token estimate** (four characters
 per token for English prose), not the Qwen tokenizer. The defaults target 700
