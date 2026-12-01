@@ -198,7 +198,7 @@ _TITLE_NOISE = re.compile(r"[^\w\s.,:;|&'()/+-]")
 
 
 def mask_titles(text: str, papers: Sequence[dict[str, Any]]) -> str:
-    """Replace paper titles with "the document" before a claim is verified.
+    """Replace titles with distinct document keys before a claim is verified.
 
     The agent already knows which paper each passage came from; the verifier only
     checks what a claim says. Passages rarely repeat their paper's title (and a
@@ -210,7 +210,7 @@ def mask_titles(text: str, papers: Sequence[dict[str, Any]]) -> str:
         variants.add(" ".join(_TITLE_NOISE.sub("", str(ref["title"])).split()))
         for variant in sorted((v for v in variants if len(v) >= 4), key=len, reverse=True):
             pattern = re.compile(r'["“]?' + re.escape(variant) + r'["”]?', re.IGNORECASE)
-            text = pattern.sub("the document", text)
+            text = pattern.sub(f"document {ref['key']}", text)
     return text
 
 
@@ -576,7 +576,11 @@ def build_graph(
             try:
                 label, reason = await verifier.support(
                     mask_titles(claim["text"], state["papers"]),
-                    [str(evidence[value]["excerpt"]) for value in claim["evidence"]],
+                    [
+                        f"Source document {evidence[value]['paper_key']}:\n"
+                        + str(evidence[value]["excerpt"])
+                        for value in claim["evidence"]
+                    ],
                 )
             except VerificationError as exc:
                 label, reason = "unchecked", f"verifier error: {exc}"[:300]

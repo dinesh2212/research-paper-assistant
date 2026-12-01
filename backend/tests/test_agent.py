@@ -510,7 +510,7 @@ def test_titles_are_hidden_from_the_verifier_only() -> None:
         "and Kelly Criterion for Ensemble Learning uses REINFORCE."
     )
     assert mask_titles(text, papers) == (
-        "the document offers analytics, the document lists trades, and the document uses REINFORCE."
+        "document P1 offers analytics, document P1 lists trades, and document P2 uses REINFORCE."
     )
     assert mask_titles("No titles here.", papers) == "No titles here."
 
@@ -521,7 +521,9 @@ async def test_verifier_sees_claims_without_paper_titles() -> None:
     final = await service.run(REQUEST)
     assert '"Transformers for QA" result:' in final.answer
     statements = [call for call in verifier.calls if "result:" in call]
-    assert statements and all(call.startswith("the document result:") for call in statements)
+    assert statements and all(
+        call.startswith(("document P1 result:", "document P2 result:")) for call in statements
+    )
     assert not any(
         "Transformers for QA" in call or "Recurrent QA" in call for call in verifier.calls
     )
@@ -685,3 +687,35 @@ async def test_closing_the_listener_does_not_cancel_the_run() -> None:
     await asyncio.wait_for(finished.wait(), timeout=1)
     await service.close()
     assert not service._stream_tasks
+
+
+async def test_verification_keeps_paper_attribution_when_hiding_titles() -> None:
+    verifier = FakeVerifier()
+    models = standard_models(
+        structured={
+            "Synthesis": [
+                {
+                    "insufficient_evidence": False,
+                    "statements": [
+                        {"text": "Recurrent QA reaches 91% accuracy.", "evidence": [2]},
+                    ],
+                },
+            ]
+        }
+    )
+    seen: list[tuple[str, list[str]]] = []
+
+    async def inspect(statement: str, excerpts: Any) -> Any:
+        seen.append((statement, list(excerpts)))
+        if "document P2" in statement and not any("Source document P2:" in e for e in excerpts):
+            return "unsupported", "The cited document is P1, not P2."
+        return "supported", ""
+
+    verifier.support = inspect  # type: ignore[method-assign]
+    service, _ = make_service(models, verifier, limits=AgentLimits(max_verify_rounds=1))
+    result = await service.run(REQUEST)
+    statement, excerpts = seen[-1]
+    assert statement == "document P2 reaches 91% accuracy."
+    assert excerpts[0].startswith("Source document P1:")
+    assert "Recurrent QA reaches 91%" not in result.answer
+    assert any("Recurrent QA reaches 91%" in claim for claim in result.unverified)
