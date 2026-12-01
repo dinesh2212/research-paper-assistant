@@ -23,6 +23,23 @@ SUMMARY_ROWS = (
     ("false_refusal_rate", "False-refusal rate"),
     ("latency_p50_seconds", "Latency p50 (s)"),
     ("latency_p95_seconds", "Latency p95 (s)"),
+    ("task_success_rate", "Task success (judge)"),
+)
+# Shown only for runs through the agent endpoint (Upgrade E).
+AGENT_ROWS = (
+    ("agent_route_share", "Routed to the agent"),
+    ("router_agreement", "Router agreement with question type"),
+    ("agent_partial_share", "Agent answers marked partial"),
+    ("steps_mean", "Agent steps per question"),
+    ("llm_calls_mean", "Model calls per question"),
+    ("tool_calls_mean", "Tool calls per question"),
+    ("invalid_tool_call_rate", "Invalid tool-call rate"),
+    ("fallback_searches_mean", "Fallback searches per question"),
+    ("judge_calls_mean", "Verifier calls per question"),
+    ("verify_rounds_mean", "Verify rounds per question"),
+    ("input_tokens_mean", "Input tokens per question"),
+    ("output_tokens_mean", "Output tokens per question"),
+    ("cost_per_question_usd", "Est. cost per question (USD, lower bound)"),
 )
 
 
@@ -44,6 +61,8 @@ def summary_markdown(run: Mapping[str, Any], summary: Mapping[str, Any]) -> str:
         f"- Questions: {overall['questions']} (completed {overall['completed']}, "
         f"errors {overall['errors']})",
         f"- Configuration: {run.get('config_label', 'baseline')}",
+        f"- Endpoint: {run.get('endpoint', 'answers')}"
+        + (f" (mode {run['agent_mode']})" if run.get("endpoint") == "agent" else ""),
         f"- Judge: {run['judge_model'] or 'not used'}",
         f"- Dataset: {run['questions_file']}",
         "",
@@ -51,12 +70,15 @@ def summary_markdown(run: Mapping[str, Any], summary: Mapping[str, Any]) -> str:
         "| --- | --- |",
     ]
     if run.get("judge_model"):
-        lines[7:7] = [
+        lines[8:8] = [
             "Judge-based metrics are provisional until calibration with human labels "
             "reaches Cohen's kappa >= 0.6.",
             "",
         ]
     lines += [f"| {label} | {_format(overall.get(key))} |" for key, label in SUMMARY_ROWS]
+    lines += [
+        f"| {label} | {_format(overall.get(key))} |" for key, label in AGENT_ROWS if key in overall
+    ]
     lines += [
         "",
         "## By question type",

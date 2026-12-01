@@ -25,6 +25,7 @@ from research_paper_assistant.evaluation.report import (
 from research_paper_assistant.evaluation.runner import (
     AppClient,
     RunnerError,
+    add_cost,
     evaluate_question,
     resolve_paper_ids,
     summarize,
@@ -45,6 +46,20 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--limit", type=int, help="run only the first N questions")
     parser.add_argument("--mlflow-experiment", default="research-paper-assistant-eval")
+    parser.add_argument(
+        "--endpoint",
+        choices=["answers", "agent"],
+        default="answers",
+        help="answers: the single-pass pipeline; agent: the routed agent endpoint (Upgrade E)",
+    )
+    parser.add_argument(
+        "--agent-mode",
+        choices=["auto", "single_pass", "agent"],
+        default="auto",
+        help="with --endpoint agent: let the router choose, or force one path",
+    )
+    parser.add_argument("--price-input-per-mtok", type=float, help="USD per 1M input tokens")
+    parser.add_argument("--price-output-per-mtok", type=float, help="USD per 1M output tokens")
     parser.add_argument(
         "--config-label",
         default="baseline",
@@ -69,7 +84,7 @@ def main() -> int:
 
     judge_config = JudgeConfig.from_env()
     judge = None if args.no_judge else Judge(judge_config)
-    app = AppClient(args.base_url)
+    app = AppClient(args.base_url, endpoint=args.endpoint, agent_mode=args.agent_mode)
     try:
         paper_ids = resolve_paper_ids(dataset, app.list_papers())
         results = []
@@ -87,9 +102,12 @@ def main() -> int:
             judge.close()
 
     summary = summarize(results)
+    add_cost(summary, args.price_input_per_mtok, args.price_output_per_mtok)
     run: dict[str, Any] = {
         "run_id": new_run_id(),
         "config_label": args.config_label,
+        "endpoint": args.endpoint,
+        "agent_mode": args.agent_mode if args.endpoint == "agent" else None,
         "base_url": args.base_url,
         "questions_file": str(args.questions),
         "questions_sha256": hashlib.sha256(args.questions.read_bytes()).hexdigest(),

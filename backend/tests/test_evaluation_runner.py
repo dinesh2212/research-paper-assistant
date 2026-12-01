@@ -272,7 +272,7 @@ def test_failed_evaluation_writes_report_and_exits_nonzero(
         return httpx.Response(503, json={"detail": "unavailable"})
 
     app = AppClient("http://app.test", transport=httpx.MockTransport(handler))
-    monkeypatch.setattr(runner, "AppClient", lambda _: app)
+    monkeypatch.setattr(runner, "AppClient", lambda *_args, **_kwargs: app)
     output = tmp_path / "runs"
     monkeypatch.setattr(
         sys,

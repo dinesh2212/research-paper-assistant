@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -61,6 +61,35 @@ class Settings(BaseSettings):
     reranker_batch_size: int = Field(default=32, ge=1, le=256)
     reindex_on_start: bool = False
     retrieval_timeout_seconds: float = Field(default=30, gt=0, le=300)
+
+    # Agentic comparison and literature review (Upgrade E). Off by default: the
+    # /agent routes are not mounted and the existing /answers path is unchanged.
+    agent_enabled: bool = False
+    agent_provider: Literal["ollama", "openai"] = "ollama"
+    # Empty means the generation model (Ollama) or must be set (OpenAI-compatible).
+    agent_model: str = ""
+    agent_base_url: str = ""
+    agent_api_key: SecretStr | None = None
+    agent_structured_output: Literal["json_schema", "json_mode"] = "json_schema"
+    agent_temperature: float = Field(default=0, ge=0, le=2)
+    agent_max_steps: int = Field(default=60, ge=4, le=200)
+    agent_max_tool_calls: int = Field(default=12, ge=1, le=100)
+    agent_max_verify_rounds: int = Field(default=3, ge=1, le=5)
+    agent_token_budget: int = Field(default=120_000, ge=1_000, le=5_000_000)
+    agent_timeout_seconds: float = Field(default=600, gt=0, le=3600)
+    agent_call_timeout_seconds: float = Field(default=180, gt=0, le=600)
+    agent_checkpoint_path: Path = Path("./data/agent_checkpoints.db")
+
+    @property
+    def agent_resolved_model(self) -> str:
+        return self.agent_model or self.ollama_generation_model
+
+    @model_validator(mode="after")
+    def validate_agent_options(self) -> Self:
+        incomplete = not self.agent_base_url or not self.agent_model
+        if self.agent_enabled and self.agent_provider == "openai" and incomplete:
+            raise ValueError("AGENT_PROVIDER=openai requires AGENT_BASE_URL and AGENT_MODEL")
+        return self
 
     @model_validator(mode="after")
     def validate_chunk_overlap(self) -> Self:

@@ -86,6 +86,40 @@ the calibration labels and the final results table (`evals/RESULTS.md`).
 
    Report judged metrics as provisional unless Cohen's kappa is at least 0.6.
 
+## Agent runs (Upgrade E)
+
+With `AGENT_ENABLED=true`, the same questions can go through the routed agent
+endpoint, so the agent is measured against the single-pass baseline on one set:
+
+```bash
+# Baseline: the single-pass pipeline (default)
+uv run python scripts/eval_run.py --config-label baseline
+
+# The router decides per question
+uv run python scripts/eval_run.py --endpoint agent --config-label agent-auto
+
+# Force every question through the agent, with token prices for a cost estimate
+uv run python scripts/eval_run.py --endpoint agent --agent-mode agent \
+    --config-label agent-forced --price-input-per-mtok 0.15 --price-output-per-mtok 0.6
+```
+
+Agent runs add these rows to the summary:
+
+- **Task success** (all runs): unanswerable questions count as a success when the
+  assistant abstains; answerable ones when the judge scores correctness 4 or 5.
+  Compare it per question type, especially `comparison`.
+- **Router agreement:** the share of questions routed as their type implies
+  (`comparison` to the agent, everything else to single pass).
+- **Steps, model calls, tool calls, fallback searches, verifier calls and verify
+  rounds per question,** and the **invalid tool-call rate**.
+- **Tokens per question** and, with prices, an **estimated cost per question**.
+  It is a lower bound: verifier tokens are not counted.
+- **Latency** p50 and p95, as for every run.
+
+The result to publish is one line, for example: "the agent path costs N times
+more per comparison question and raises comparison task success from X to Y".
+Write at least 15 comparison questions for this to mean anything.
+
 ## The judge
 
 The judge calls any OpenAI-compatible `/chat/completions` endpoint. By default it uses

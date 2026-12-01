@@ -8,7 +8,7 @@ generation, citation validation and abstention together.
 import time
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -27,7 +27,21 @@ from research_paper_assistant.evaluation.metrics import (
 )
 
 ANSWERS_PATH = "/api/v1/answers"
+AGENT_PATH = "/api/v1/agent/answers"
 PAPERS_PATH = "/api/v1/papers"
+# The router is scored against this: only comparison questions need the agent.
+EXPECTED_ROUTE = {"comparison": "agent"}
+AGENT_USAGE_KEYS = (
+    "steps",
+    "llm_calls",
+    "tool_calls",
+    "invalid_tool_calls",
+    "fallback_searches",
+    "judge_calls",
+    "verify_rounds",
+    "input_tokens",
+    "output_tokens",
+)
 RANK_CUTOFFS = (5, 8)
 
 
@@ -61,21 +75,44 @@ class QuestionResult:
     correctness_reason: str | None = None
     answer: str | None = None
     statements: list[StatementResult] = field(default_factory=list)
+    route: str | None = None
+    agent_status: str | None = None
+    usage: dict[str, float] = field(default_factory=dict)
     error: str | None = None
+
+    @property
+    def task_success(self) -> bool | None:
+        """Unanswerable: abstained. Answerable: judged correctness of 4 or 5."""
+
+        if self.abstained is None:
+            return None
+        if not self.answerable:
+            return self.abstained
+        if self.abstained:
+            return False
+        return None if self.correctness is None else self.correctness >= 4
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
 class AppClient:
-    """Minimal client for the assistant's public API."""
+    """Minimal client for the assistant's public API.
+
+    ``endpoint="agent"`` sends questions through the routed agent endpoint, with
+    ``agent_mode`` forcing a path ("agent", "single_pass") or letting the router pick.
+    """
 
     def __init__(
         self,
         base_url: str,
-        timeout_seconds: float = 300.0,
+        timeout_seconds: float = 900.0,
         transport: httpx.BaseTransport | None = None,
+        endpoint: Literal["answers", "agent"] = "answers",
+        agent_mode: Literal["auto", "single_pass", "agent"] = "auto",
     ) -> None:
+        self.endpoint = endpoint
+        self.agent_mode = agent_mode
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"), timeout=timeout_seconds, transport=transport
         )
@@ -92,16 +129,19 @@ class AppClient:
         return papers
 
     def answer(self, question: str, paper_ids: Sequence[str]) -> tuple[dict[str, Any], float]:
+        body: dict[str, Any] = {"question": question, "paper_ids": list(paper_ids), "limit": 8}
+        path = ANSWERS_PATH
+        if self.endpoint == "agent":
+            path = AGENT_PATH
+            body["mode"] = self.agent_mode
         started = time.perf_counter()
-        response = self._client.post(
-            ANSWERS_PATH, json={"question": question, "paper_ids": list(paper_ids), "limit": 8}
-        )
+        response = self._client.post(path, json=body)
         elapsed = time.perf_counter() - started
         response.raise_for_status()
-        body = response.json()
-        if not isinstance(body, dict):
+        reply = response.json()
+        if not isinstance(reply, dict):
             raise RunnerError("unexpected answer response")
-        return body, elapsed
+        return reply, elapsed
 
 
 def resolve_paper_ids(dataset: EvalDataset, app_papers: Sequence[dict[str, Any]]) -> dict[str, str]:
@@ -171,6 +211,11 @@ def evaluate_question(
         result.retrieved_pages = _page_refs(sources, key_by_id)
         result.answer = body["answer"]
         result.abstained = body["insufficient_evidence"]
+        if "route" in body:
+            result.route = str(body["route"])
+            result.agent_status = body.get("status")
+            usage = body.get("usage") or {}
+            result.usage = {key: float(usage[key]) for key in AGENT_USAGE_KEYS if key in usage}
     except (KeyError, TypeError, ValueError) as exc:
         result.error = f"invalid answer response: {exc}"
         return result
@@ -272,7 +317,54 @@ def _summarize_group(results: Sequence[QuestionResult]) -> dict[str, Any]:
     summary["false_refusal_rate"] = abstention.false_refusal_rate
     summary["latency_p50_seconds"] = percentile(latencies, 50)
     summary["latency_p95_seconds"] = percentile(latencies, 95)
+    outcomes = [result.task_success for result in completed]
+    known = [outcome for outcome in outcomes if outcome is not None]
+    summary["task_success_rate"] = sum(known) / len(known) if known else None
+    routed = [result for result in completed if result.route is not None]
+    if routed:
+        summary.update(_agent_summary(routed))
     return summary
+
+
+def _agent_summary(routed: Sequence[QuestionResult]) -> dict[str, Any]:
+    """Routing and agent-cost metrics for runs through the agent endpoint."""
+
+    def total(key: str) -> float:
+        return sum(result.usage.get(key, 0.0) for result in routed)
+
+    agreed = [result.route == EXPECTED_ROUTE.get(result.type, "single_pass") for result in routed]
+    tool_calls = total("tool_calls")
+    stats: dict[str, Any] = {
+        "agent_route_share": sum(result.route == "agent" for result in routed) / len(routed),
+        "router_agreement": sum(agreed) / len(agreed),
+        "invalid_tool_call_rate": total("invalid_tool_calls") / tool_calls if tool_calls else None,
+        "agent_partial_share": sum(result.agent_status == "partial" for result in routed)
+        / len(routed),
+    }
+    for key in AGENT_USAGE_KEYS:
+        if key != "invalid_tool_calls":
+            stats[f"{key}_mean"] = total(key) / len(routed)
+    return stats
+
+
+def add_cost(
+    summary: dict[str, Any], input_per_mtok: float | None, output_per_mtok: float | None
+) -> None:
+    """Add estimated model cost per question from token means and per-million prices.
+
+    Judge calls made by the agent's verifier are not token-counted, so this is a
+    lower bound for runs with verification.
+    """
+
+    if input_per_mtok is None and output_per_mtok is None:
+        return
+    for group in [summary["overall"], *summary["by_type"].values()]:
+        if "input_tokens_mean" not in group:
+            continue
+        group["cost_per_question_usd"] = (
+            group["input_tokens_mean"] * (input_per_mtok or 0.0)
+            + group["output_tokens_mean"] * (output_per_mtok or 0.0)
+        ) / 1_000_000
 
 
 def summarize(results: Sequence[QuestionResult]) -> dict[str, Any]:
