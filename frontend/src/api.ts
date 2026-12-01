@@ -37,9 +37,64 @@ export interface RetrievalResponse {
   }[];
 }
 
-export interface AnswerResponse extends RetrievalResponse {
+// --- Observability (Upgrade G): request ids, cost and feedback ---
+
+export interface CostSummary {
+  actual_usd: number;
+  estimated_usd: number | null;
+  estimate_label: string | null;
+}
+
+/** Fields the API adds to every answer so feedback can refer to it. */
+export interface RequestInfo {
+  request_id?: string | null;
+  trace_id?: string | null;
+  trace_url?: string | null;
+  cost?: CostSummary | null;
+}
+
+export interface AnswerResponse extends RetrievalResponse, RequestInfo {
   answer: string;
   insufficient_evidence: boolean;
+  usage?: {
+    llm_calls: number;
+    input_tokens: number;
+    output_tokens: number;
+    retrieval_seconds: number;
+    generation_seconds: number;
+    latency_seconds: number;
+  };
+}
+
+export type FeedbackTarget =
+  | { target: "answer" }
+  | { target: "statement"; statement_index: number }
+  | { target: "cell"; paper_id: string; column: string };
+
+export type FeedbackRequest = FeedbackTarget & {
+  request_id: string;
+  rating: "up" | "down";
+  comment?: string | null;
+};
+
+export interface FeedbackResponse {
+  id: string;
+  request_id: string;
+  target: "answer" | "statement" | "cell";
+  rating: "up" | "down";
+  comment: string | null;
+  claim_text: string;
+  sent_to_langfuse: boolean;
+}
+
+export function sendFeedback(
+  feedback: FeedbackRequest,
+): Promise<FeedbackResponse> {
+  return requestJson<FeedbackResponse>("/api/v1/feedback", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(feedback),
+  });
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -132,7 +187,7 @@ export interface ComparisonTable {
   }[];
 }
 
-export interface AgentResult {
+export interface AgentResult extends RequestInfo {
   run_id: string | null;
   route: "single_pass" | "agent";
   route_reason: string;
@@ -160,6 +215,10 @@ export interface AgentResult {
     judge_calls: number;
     verify_rounds: number;
     latency_seconds: number;
+    input_tokens?: number;
+    output_tokens?: number;
+    judge_input_tokens?: number;
+    judge_output_tokens?: number;
   };
 }
 

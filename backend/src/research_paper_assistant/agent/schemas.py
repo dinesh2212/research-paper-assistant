@@ -11,6 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from research_paper_assistant.schemas.observability import CostSummary
 from research_paper_assistant.schemas.retrieval import RetrievalRequest
 
 AgentMode = Literal["auto", "single_pass", "agent"]
@@ -83,6 +84,8 @@ class AgentUsage(BaseModel):
     verify_rounds: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    judge_input_tokens: int = 0
+    judge_output_tokens: int = 0
     latency_seconds: float = 0.0
 
 
@@ -106,6 +109,11 @@ class AgentResponse(BaseModel):
     # The verification round whose claims are shown (the one that verified the most).
     verified_round: int | None = None
     usage: AgentUsage = Field(default_factory=AgentUsage)
+    # The id feedback refers to, the Langfuse trace, and what the request cost.
+    request_id: str | None = None
+    trace_id: str | None = None
+    trace_url: str | None = None
+    cost: CostSummary | None = None
 
 
 class AgentEvent(BaseModel):

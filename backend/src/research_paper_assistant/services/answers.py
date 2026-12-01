@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import time
 from typing import Any
 
 import httpx
@@ -11,7 +12,10 @@ from langchain_core.runnables import Runnable
 from langchain_ollama import ChatOllama
 
 from research_paper_assistant.core.config import Settings
+from research_paper_assistant.observability.tracing import RequestTrace
+from research_paper_assistant.observability.usage import UsageCallback
 from research_paper_assistant.schemas.answers import AnswerDraft, AnswerResponse
+from research_paper_assistant.schemas.observability import AnswerUsage
 from research_paper_assistant.schemas.retrieval import RetrievalRequest, RetrievedSource
 from research_paper_assistant.services.retrieval import RetrievalService
 
@@ -69,8 +73,29 @@ class AnswerService:
         # Bound concurrent generation work on the local model.
         self._generation_lock = asyncio.Lock()
 
-    async def answer(self, request: RetrievalRequest) -> AnswerResponse:
-        retrieval = await self.retrieval.retrieve(request)
+    async def answer(
+        self, request: RetrievalRequest, trace: RequestTrace | None = None
+    ) -> AnswerResponse:
+        trace = trace or RequestTrace()
+        started = time.perf_counter()
+        with trace.timed("retrieval", "retriever", {"question": request.question}) as span:
+            retrieval = await self.retrieval.retrieve(request)
+            span.end(
+                {
+                    "candidate_count": retrieval.candidate_count,
+                    "sources": [
+                        {
+                            "source_id": source.source_id,
+                            "paper_title": source.paper_title,
+                            "page_number": source.page_number,
+                            "score": source.score,
+                        }
+                        for source in retrieval.sources
+                    ],
+                }
+            )
+        retrieved = time.perf_counter()
+        usage_callback = UsageCallback()
         # Bound prompt size and return exactly the excerpts supplied to the model.
         sources: list[RetrievedSource] = []
         remaining = 24000
@@ -102,7 +127,11 @@ class AnswerService:
                                 ],
                                 ensure_ascii=False,
                             ),
-                        }
+                        },
+                        config={
+                            "callbacks": [usage_callback, *trace.callbacks()],
+                            "run_name": "generate_answer",
+                        },
                     )
                 draft = AnswerDraft.model_validate(output)
                 if draft.insufficient_evidence:
@@ -130,6 +159,8 @@ class AnswerService:
                 raise GenerationError(
                     "Unable to generate a valid cited answer. Check Ollama and try again."
                 ) from exc
+        finished = time.perf_counter()
+        tally = usage_callback.tally
         return AnswerResponse(
             question=retrieval.question,
             paper_ids=retrieval.paper_ids,
@@ -137,4 +168,12 @@ class AnswerService:
             sources=sources,
             answer=answer,
             insufficient_evidence=insufficient,
+            usage=AnswerUsage(
+                llm_calls=tally.calls,
+                input_tokens=tally.input_tokens,
+                output_tokens=tally.output_tokens,
+                retrieval_seconds=retrieved - started,
+                generation_seconds=finished - retrieved if sources else 0.0,
+                latency_seconds=finished - started,
+            ),
         )

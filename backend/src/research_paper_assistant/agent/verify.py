@@ -14,6 +14,8 @@ from research_paper_assistant.evaluation.judge import (
     JudgeError,
     SupportLabel,
 )
+from research_paper_assistant.observability.tracing import current_trace
+from research_paper_assistant.observability.usage import record_judge_usage
 
 
 class VerificationError(RuntimeError):
@@ -33,12 +35,27 @@ class JudgeVerifier:
         self.judge = judge
 
     async def support(self, statement: str, excerpts: Sequence[str]) -> tuple[SupportLabel, str]:
+        span = current_trace().span(
+            "claim_check",
+            "generation",
+            {"statement": statement, "excerpts": list(excerpts)},
+            model=self.judge.config.model,
+        )
         try:
-            verdict = await to_thread.run_sync(
-                self.judge.support, statement, list(excerpts), abandon_on_cancel=True
+            verdict, usage = await to_thread.run_sync(
+                self.judge.support_with_usage, statement, list(excerpts), abandon_on_cancel=True
             )
         except JudgeError as exc:
+            span.end(error=str(exc))
             raise VerificationError(str(exc)) from exc
+        except BaseException as exc:
+            span.end(error=f"{type(exc).__name__}: {exc}")
+            raise
+        record_judge_usage(usage.input_tokens, usage.output_tokens)
+        span.end(
+            {"label": verdict.label, "reason": verdict.reason},
+            usage_details={"input": usage.input_tokens, "output": usage.output_tokens},
+        )
         return verdict.label, verdict.reason
 
     def close(self) -> None:

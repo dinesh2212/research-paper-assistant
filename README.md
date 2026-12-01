@@ -105,7 +105,9 @@ Planned next:
    `AGENT_ENABLED` (API and web app), not yet measured.
 4. An MCP server so desktop AI assistants can query the paper library: built
    (`rpa-mcp`, read-only).
-5. Tracing with latency and cost per query, and an optional hosted-model mode.
+5. Tracing with latency and cost per query, and user feedback that feeds the
+   evaluation set: built (optional Langfuse tracing; records and feedback are
+   always stored locally).
 
 The project's starting plan is in [`docs/original-plan.pdf`](docs/original-plan.pdf).
 It predates the build: cloud options it mentions, such as AWS and S3, aren't
@@ -141,6 +143,7 @@ The frontend provides:
 - PDF upload with automatic ingestion-status updates and failure explanations
 - explicit selection of up to 20 ready papers and a question form
 - generated answers with numbered citations and insufficient-evidence handling
+- feedback on each answer, statement and comparison cell, with time, tokens and cost
 - retrieved source excerpts with paper titles and physical PDF page numbers
 - a development proxy to the FastAPI backend
 - formatting, linting, tests, type checking, and production builds
@@ -269,6 +272,9 @@ POST /api/v1/answers          Generate an answer with source references
 POST /api/v1/search           Ranked, cited passages for selected papers (no generation)
 GET /api/v1/papers/{id}/pages/{n}  Extracted text of one page of a ready paper
 POST /api/v1/debug/retrieval  Inspect retrieval (development or explicit local opt-in)
+POST /api/v1/feedback         Rate an answer, a statement or a comparison cell
+GET /api/v1/metrics/requests  Recent requests: time per stage, tokens, cost, feedback
+GET /api/v1/metrics/summary   Per route: count, errors, p50/p95 latency, tokens, cost
 ```
 
 With `AGENT_ENABLED=true` (see [Agentic comparison and literature review](#agentic-comparison-and-literature-review)):
@@ -573,8 +579,9 @@ tool calls, fallback searches, verifier calls, verify rounds, tokens, latency).
 fallback searches share the tool-call budget. Each model call is capped by
 `AGENT_CALL_TIMEOUT_SECONDS`, and the graph has an overall deadline. When one runs out the agent stops gathering
 evidence, finishes with what it has, and names the budget in `stop_reason`.
-Token counts are what the model server reports; verifier calls are counted but
-their tokens are not. One completed call can exceed the remaining token budget;
+Token counts are what the model server reports; verifier tokens are reported
+separately (`judge_input_tokens`, `judge_output_tokens`) and do not count toward
+`AGENT_TOKEN_BUDGET`. One completed call can exceed the remaining token budget;
 no further model calls start after it is exhausted. A provider request already
 in flight may finish after the graph stops waiting for it.
 
@@ -602,6 +609,70 @@ up to about an hour.
 **Measuring it.** Run the evaluation through the agent endpoint and compare it
 with the single-pass baseline; see "Agent runs" in
 [`evals/README.md`](evals/README.md).
+
+## Tracing, cost and feedback
+
+Every answer, from `/api/v1/answers` or the agent, is recorded in the local
+database with a `request_id`: the question, the selected papers, the answer and
+its statements, the cited pages, time per stage (route, retrieval, generation,
+agent graph), model calls, tokens and cost. Failed requests are recorded too.
+Responses carry `request_id`, `usage` and `cost`, and the web app shows them
+under each answer.
+
+**Cost.** `cost.actual_usd` uses `COST_INPUT_PER_MTOK` and
+`COST_OUTPUT_PER_MTOK` (USD per million tokens; 0 by default, which is right for
+local Ollama). Set `ESTIMATE_LABEL`, `ESTIMATE_INPUT_PER_MTOK` and
+`ESTIMATE_OUTPUT_PER_MTOK` to also show what the same tokens would cost on a
+hosted model (`cost.estimated_usd`). Agent costs include the verifier's tokens.
+Tokens are what the model server reports; a call that reports none counts as 0.
+
+**Feedback.** Under each answer the web app offers 👍 / 👎 with an optional
+comment, and a ✓ / ✗ mark on every statement and verified comparison cell, with
+an optional note on what is wrong. `POST /api/v1/feedback` takes
+`{"request_id", "target": "answer" | "statement" | "cell", "rating": "up" |
+"down", "comment"}` plus `statement_index` for a statement or `paper_id` and
+`column` for a cell. Rating the same target again replaces the earlier rating.
+
+**From feedback to evaluation questions.** Export the feedback as draft
+questions in the evaluation format, then check each against the PDF and set
+`"verified": true` (see [`evals/LABELLING_GUIDE.md`](evals/LABELLING_GUIDE.md)):
+
+```bash
+uv run python scripts/export_feedback.py --out evals/datasets/drafts/feedback.jsonl \
+  --papers evals/datasets/papers.json
+```
+
+Each answer with feedback becomes one draft. Statements marked correct (or else
+those not marked wrong) become the draft reference answer, and the pages they
+cite become the gold evidence. Statements marked wrong and all comments are
+listed in `notes`. When nothing was confirmed, the reference starts with
+`TO LABEL`. Paper keys come from the manifest when file names match, otherwise
+from the file name.
+
+**Metrics.** `GET /api/v1/metrics/requests?limit=50` lists recent requests;
+`GET /api/v1/metrics/summary?days=7` gives per-route request and error counts,
+p50 and p95 latency, mean tokens, total cost and feedback counts.
+
+**Tracing (optional).** Set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` to
+send one [Langfuse](https://langfuse.com) trace per request, to Langfuse Cloud
+by default or to `LANGFUSE_BASE_URL` (`https://us.cloud.langfuse.com` for the
+US region, or a self-hosted server). The trace id equals the `request_id`. A
+fast answer shows retrieval and generation; an agent run shows the router, the
+LangGraph nodes with every model call, and each claim check as a generation
+with its tokens. A resumed run continues its first trace. Feedback is sent as
+`user_feedback` (whole answer) and `claim_feedback` scores, 1 for correct and 0
+for wrong. Set `LANGFUSE_PROJECT_ID` to get a `trace_url` and a "Trace" link in
+the web app.
+
+Traces contain the question, prompts, retrieved excerpts and answers. Set
+`LANGFUSE_MASK_CONTENT=true` to replace all text with `[masked]`, keeping
+structure, timings and token counts. Without the keys nothing leaves the
+machine: tracing code is not even loaded.
+
+**Logs.** The backend writes one line per request (`request finished`, with
+the request id, route, status, time per stage, tokens and cost) and one per
+agent step. `LOG_FORMAT=json` writes them as JSON objects, one per line;
+`LOG_LEVEL` sets the level.
 
 ## Use your paper library from any MCP client
 

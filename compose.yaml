@@ -77,6 +77,16 @@ services:
       HF_HOME: /app/data/hf-cache
       HEALTH_TIMEOUT_SECONDS: ${HEALTH_TIMEOUT_SECONDS:-3}
       CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173"]'
+      # Tracing, cost and feedback (Upgrade G). Tracing stays off without both keys.
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+      LANGFUSE_PROJECT_ID: ${LANGFUSE_PROJECT_ID:-}
+      LANGFUSE_MASK_CONTENT: ${LANGFUSE_MASK_CONTENT:-false}
+      COST_INPUT_PER_MTOK: ${COST_INPUT_PER_MTOK:-0}
+      COST_OUTPUT_PER_MTOK: ${COST_OUTPUT_PER_MTOK:-0}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
     volumes:
       - ./data:/app/data
     healthcheck:

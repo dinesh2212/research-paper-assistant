@@ -1,6 +1,7 @@
 """Route each question, run the agent with checkpoints, and stream its progress."""
 
 import asyncio
+import logging
 import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any, cast
@@ -32,9 +33,18 @@ from research_paper_assistant.agent.schemas import (
 )
 from research_paper_assistant.agent.tools import PaperRef, PaperTools
 from research_paper_assistant.agent.verify import ClaimVerifier
+from research_paper_assistant.observability.service import (
+    Observability,
+    Outcome,
+    RequestContext,
+    statement_claims,
+)
+from research_paper_assistant.observability.tracing import set_current_trace
 from research_paper_assistant.schemas.retrieval import RetrievalRequest
 from research_paper_assistant.services.answers import AnswerService
 from research_paper_assistant.services.papers import PaperService, PaperStateError
+
+logger = logging.getLogger(__name__)
 
 
 class AgentRunNotFoundError(LookupError):
@@ -55,7 +65,9 @@ class AgentService:
         verifier: ClaimVerifier,
         checkpointer: BaseCheckpointSaver[Any],
         limits: AgentLimits | None = None,
+        observability: Observability | None = None,
     ) -> None:
+        self.observability = observability or Observability()
         self.papers = papers
         self.answers = answers
         self.models = models
@@ -98,11 +110,17 @@ class AgentService:
                 raise item
             yield item
 
-    def _config(self, run_id: str) -> RunnableConfig:
-        return {
+    def _config(self, run_id: str, context: RequestContext | None = None) -> RunnableConfig:
+        config: RunnableConfig = {
             "configurable": {"thread_id": run_id},
             "recursion_limit": self.limits.max_steps * 2 + 20,
         }
+        if context is not None:
+            callbacks = context.trace.callbacks()
+            if callbacks:
+                config["callbacks"] = callbacks
+                config["run_name"] = "agent_graph"
+        return config
 
     async def _refs(self, paper_ids: list[UUID]) -> list[PaperRef]:
         refs: list[PaperRef] = []
@@ -130,10 +148,29 @@ class AgentService:
         are raised to the caller, which decides how to report them.
         """
 
-        started = time.perf_counter()
+        context = self.observability.begin(
+            "agent",
+            request.question,
+            request.paper_ids,
+            trace_name="agent",
+            metadata={"mode": request.mode},
+        )
+        set_current_trace(context.trace)
+        try:
+            async for event in self._stream(request, context):
+                yield event
+        except Exception as exc:
+            await self._failed(context, exc)
+            raise
+
+    async def _stream(
+        self, request: AgentRequest, context: RequestContext
+    ) -> AsyncIterator[AgentEvent]:
+        started = context.started
         refs = await self._refs(request.paper_ids)
         usage = new_usage()
         if request.mode == "auto":
+            route_started = time.perf_counter()
             try:
                 decision, call = await classify(self.models, request.question, refs)
                 usage["llm_calls"] += 1
@@ -142,11 +179,20 @@ class AgentService:
                 route, reason = decision.route, decision.reason or "router decision"
             except AgentModelError as exc:
                 route, reason = "single_pass", f"router unavailable, used single pass: {exc}"
+            context.stages["route"] = time.perf_counter() - route_started
         else:
             route, reason = request.mode, "mode set by the request"
         run_id = str(uuid4()) if route == "agent" else None
         # The run id comes first so a client can poll or resume while the run continues.
-        yield AgentEvent(type="route", data={"route": route, "reason": reason, "run_id": run_id})
+        yield AgentEvent(
+            type="route",
+            data={
+                "route": route,
+                "reason": reason,
+                "run_id": run_id,
+                "request_id": context.request_id,
+            },
+        )
 
         if route == "single_pass":
             answer = await self.answers.answer(
@@ -154,9 +200,17 @@ class AgentService:
                     request.model_dump(
                         include={"question", "paper_ids", "limit", "score_threshold"}
                     )
-                )
+                ),
+                context.trace,
             )
-            usage["llm_calls"] += 1 if answer.sources else 0
+            # A generation ran whenever there were sources, even if no tokens were reported.
+            usage["llm_calls"] += max(answer.usage.llm_calls, 1 if answer.sources else 0)
+            usage["input_tokens"] += answer.usage.input_tokens
+            usage["output_tokens"] += answer.usage.output_tokens
+            context.stages.update(
+                retrieval=answer.usage.retrieval_seconds,
+                generation=answer.usage.generation_seconds,
+            )
             response = AgentResponse(
                 run_id=None,
                 route="single_pass",
@@ -172,6 +226,7 @@ class AgentService:
                 candidate_count=answer.candidate_count,
                 usage=AgentUsage(**usage, latency_seconds=time.perf_counter() - started),
             )
+            response = await self._finished(context, response)
             yield AgentEvent(type="final", data=response.model_dump(mode="json"))
             return
 
@@ -188,46 +243,73 @@ class AgentService:
             "usage": usage,
             "deadline": time.time() + self.limits.timeout_seconds,
             "notes": [],
+            "trace_id": context.trace_id or context.request_id,
         }
-        async for event in self._drive(run_id, state, started):
+        async for event in self._drive(run_id, state, context):
             yield event
 
     async def resume(self, run_id: UUID, decision: PlanDecision) -> AsyncIterator[AgentEvent]:
-        """Continue a run paused for plan approval."""
+        """Continue a run paused for plan approval (traced into the run's first trace)."""
 
-        started = time.perf_counter()
         key = str(run_id)
         snapshot = await self.graph.aget_state(self._config(key))
         if not snapshot.values:
             raise AgentRunNotFoundError("Agent run not found")
         if "approve" not in snapshot.next:
             raise AgentRunStateError("This run is not waiting for plan approval")
+        values = snapshot.values
+        context = self.observability.begin(
+            "agent",
+            values["question"],
+            values["paper_ids"],
+            trace_name="agent_resume",
+            trace_id=values.get("trace_id"),
+            metadata={"run_id": key, "approved": decision.approved},
+        )
+        set_current_trace(context.trace)
         command: Command[Any] = Command(
             resume=decision.model_dump(mode="json"),
             update={"deadline": time.time() + self.limits.timeout_seconds},
         )
-        async for event in self._drive(key, command, started):
-            yield event
+        try:
+            async for event in self._drive(key, command, context):
+                yield event
+        except Exception as exc:
+            await self._failed(context, exc)
+            raise
 
     async def _drive(
-        self, run_id: str, graph_input: Any, started: float
+        self, run_id: str, graph_input: Any, context: RequestContext
     ) -> AsyncIterator[AgentEvent]:
+        started = context.started
         if run_id in self._active:
             raise AgentRunStateError("This run is already in progress")
         self._active.add(run_id)
         config = self._config(run_id)
+        run_config = self._config(run_id, context)
+        graph_started = time.perf_counter()
         try:
             remaining = max(0, self.limits.timeout_seconds - (time.perf_counter() - started))
             try:
                 async with asyncio.timeout(remaining):
                     async for update in self.graph.astream(
-                        graph_input, config, stream_mode="updates"
+                        graph_input, run_config, stream_mode="updates"
                     ):
                         for node, values in update.items():
                             if node.startswith("__") or not isinstance(values, dict):
                                 continue
                             for item in values.get("trace") or []:
-                                yield AgentEvent.model_validate(item)
+                                event = AgentEvent.model_validate(item)
+                                logger.info(
+                                    "agent step",
+                                    extra={
+                                        "event": "agent_step",
+                                        "run_id": run_id,
+                                        "node": node,
+                                        "step": event.type,
+                                    },
+                                )
+                                yield event
             except TimeoutError:
                 snapshot = await self.graph.aget_state(config)
                 timed_out = dict(snapshot.values)
@@ -249,13 +331,83 @@ class AgentService:
             snapshot = await self.graph.aget_state(config)
         finally:
             self._active.discard(run_id)
+        context.stages["graph"] = time.perf_counter() - graph_started
         values = snapshot.values
         response = self._response(run_id, values, time.perf_counter() - started)
+        response = await self._finished(context, response)
         if "approve" in snapshot.next:
             yield AgentEvent(
                 type="awaiting_approval", data={"run_id": run_id, "plan": values.get("plan")}
             )
         yield AgentEvent(type="final", data=response.model_dump(mode="json"))
+
+    async def _finished(self, context: RequestContext, response: AgentResponse) -> AgentResponse:
+        """Store and trace a final response, and add its request id, trace and cost."""
+
+        usage = response.usage
+        claims: list[dict[str, Any]] = []
+        if not response.insufficient_evidence and response.status not in (
+            "awaiting_approval",
+            "rejected",
+        ):
+            claims = statement_claims(response.answer)
+        if response.comparison is not None:
+            for row in response.comparison.rows:
+                for column, cell in zip(response.comparison.columns, row.cells, strict=False):
+                    if cell.verified and cell.text:
+                        claims.append(
+                            {
+                                "kind": "cell",
+                                "paper_id": str(row.paper_id),
+                                "paper_title": row.paper_title,
+                                "column": column,
+                                "text": cell.text,
+                                "source_ids": cell.source_ids,
+                            }
+                        )
+        await self.observability.finish(
+            context,
+            Outcome(
+                status=response.status,
+                route=response.route,
+                run_id=str(response.run_id) if response.run_id else None,
+                answer=response.answer,
+                claims=claims,
+                sources=[
+                    {
+                        "source_id": source.source_id,
+                        "paper_id": str(source.paper_id),
+                        "paper_title": source.paper_title,
+                        "page_number": source.page_number,
+                    }
+                    for source in response.sources
+                ],
+                latency_seconds=usage.latency_seconds,
+                llm_calls=usage.llm_calls,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                judge_input_tokens=usage.judge_input_tokens,
+                judge_output_tokens=usage.judge_output_tokens,
+                tool_calls=usage.tool_calls,
+                judge_calls=usage.judge_calls,
+            ),
+        )
+        return response.model_copy(
+            update={
+                "request_id": context.request_id,
+                "trace_id": context.trace_id,
+                "trace_url": self.observability.trace_url(context.trace_id),
+                "cost": self.observability.cost(
+                    usage.input_tokens + usage.judge_input_tokens,
+                    usage.output_tokens + usage.judge_output_tokens,
+                ),
+            }
+        )
+
+    async def _failed(self, context: RequestContext, exc: BaseException) -> None:
+        await self.observability.finish(
+            context, Outcome(status="error", route=None, error=f"{type(exc).__name__}: {exc}")
+        )
 
     def _response(self, run_id: str, values: dict[str, Any], elapsed: float) -> AgentResponse:
         result = values.get("result")

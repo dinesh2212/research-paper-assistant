@@ -21,6 +21,10 @@ from research_paper_assistant.api.routes.retrieval import router as retrieval_ro
 from research_paper_assistant.core.config import Settings, get_settings
 from research_paper_assistant.db import Database
 from research_paper_assistant.evaluation.judge import Judge
+from research_paper_assistant.observability.logs import configure_logging
+from research_paper_assistant.observability.service import Observability, Pricing
+from research_paper_assistant.observability.store import RequestStore
+from research_paper_assistant.observability.tracing import LangfuseTracer, Tracer
 from research_paper_assistant.services.answers import AnswerService, build_answer_chain
 from research_paper_assistant.services.health import HealthChecker, HealthService
 from research_paper_assistant.services.indexing import OllamaEmbedder, QdrantStore
@@ -38,6 +42,7 @@ def create_app(
     retrieval_service: RetrievalService | None = None,
     answer_service: AnswerService | None = None,
     agent_service: AgentService | None = None,
+    observability: Observability | None = None,
 ) -> FastAPI:
     """Create a configured FastAPI application."""
 
@@ -55,6 +60,15 @@ def create_app(
         if paper_service is None or health_checker is None:
             database = Database(app_settings.database_url)
             await database.initialize()
+
+        if app_settings.app_env != "test":
+            configure_logging(app_settings.log_format, app_settings.log_level)
+        runtime_observability = observability or Observability(
+            RequestStore(database) if database is not None else None,
+            build_tracer(app_settings),
+            pricing_from(app_settings),
+        )
+        application.state.observability = runtime_observability
 
         if paper_service is None:
             if database is None:
@@ -142,6 +156,7 @@ def create_app(
                         token_budget=app_settings.agent_token_budget,
                         timeout_seconds=app_settings.agent_timeout_seconds,
                     ),
+                    runtime_observability,
                 )
         else:
             application.state.paper_service = paper_service
@@ -176,6 +191,7 @@ def create_app(
                 await indexing_client.aclose()
             if http_client is not None:
                 await http_client.aclose()
+            runtime_observability.shutdown()
             if database is not None:
                 await database.close()
 
@@ -195,6 +211,8 @@ def create_app(
         application.state.answer_service = answer_service
     if agent_service is not None:
         application.state.agent_service = agent_service
+    if observability is not None:
+        application.state.observability = observability
     application.add_middleware(
         CORSMiddleware,
         allow_origins=app_settings.cors_origins,
@@ -218,6 +236,33 @@ def create_app(
         }
 
     return application
+
+
+def build_tracer(settings: Settings) -> Tracer:
+    """Langfuse when both keys are set; otherwise a tracer that records nothing."""
+
+    if not settings.tracing_enabled or settings.langfuse_secret_key is None:
+        return Tracer()
+    return LangfuseTracer(
+        settings.langfuse_public_key,
+        settings.langfuse_secret_key.get_secret_value(),
+        settings.langfuse_base_url,
+        project_id=settings.langfuse_project_id,
+        mask_content=settings.langfuse_mask_content,
+        environment=settings.app_env,
+        release=__version__,
+        flush_interval=settings.langfuse_flush_interval_seconds,
+    )
+
+
+def pricing_from(settings: Settings) -> Pricing:
+    return Pricing(
+        input_per_mtok=settings.cost_input_per_mtok,
+        output_per_mtok=settings.cost_output_per_mtok,
+        estimate_label=settings.estimate_label,
+        estimate_input_per_mtok=settings.estimate_input_per_mtok,
+        estimate_output_per_mtok=settings.estimate_output_per_mtok,
+    )
 
 
 app = create_app()

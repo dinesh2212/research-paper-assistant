@@ -62,6 +62,19 @@ class CorrectnessVerdict(BaseModel):
     reason: str = Field(default="", max_length=1000)
 
 
+@dataclass
+class JudgeUsage:
+    """Tokens reported by the judge endpoint (OpenAI ``usage`` field), summed."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+    def add(self, usage: object) -> None:
+        if isinstance(usage, dict):
+            self.input_tokens += int(usage.get("prompt_tokens") or 0)
+            self.output_tokens += int(usage.get("completion_tokens") or 0)
+
+
 @dataclass(frozen=True)
 class JudgeConfig:
     base_url: str = DEFAULT_BASE_URL
@@ -97,6 +110,13 @@ class Judge:
     def complete_json[M: BaseModel](self, system: str, user: str, model: type[M]) -> M:
         """Send one chat request and validate the JSON reply against ``model``."""
 
+        return self.complete_json_with_usage(system, user, model)[0]
+
+    def complete_json_with_usage[M: BaseModel](
+        self, system: str, user: str, model: type[M]
+    ) -> tuple[M, JudgeUsage]:
+        """Like ``complete_json``, plus the tokens the endpoint reported over all attempts."""
+
         payload = {
             "model": self.config.model,
             "temperature": 0,
@@ -106,6 +126,7 @@ class Judge:
                 {"role": "user", "content": user},
             ],
         }
+        usage = JudgeUsage()
         last_error: Exception | None = None
         for _ in range(self.config.max_attempts):
             try:
@@ -113,10 +134,15 @@ class Judge:
                     f"{self.config.base_url}/chat/completions", json=payload
                 )
                 response.raise_for_status()
-                content = response.json()["choices"][0]["message"]["content"]
+                body = response.json()
+                usage.add(body.get("usage") if isinstance(body, dict) else None)
+                content = body["choices"][0]["message"]["content"]
                 if not isinstance(content, str):
                     raise JudgeError("judge reply has no text content")
-                return model.model_validate(json.loads(_CODE_FENCE.sub("", content.strip())))
+                return (
+                    model.model_validate(json.loads(_CODE_FENCE.sub("", content.strip()))),
+                    usage,
+                )
             except httpx.HTTPError as exc:
                 raise JudgeError(f"judge request failed: {exc}") from exc
             except (KeyError, IndexError, json.JSONDecodeError, ValidationError) as exc:
@@ -126,13 +152,18 @@ class Judge:
     def support(self, statement: str, excerpts: Sequence[str]) -> SupportVerdict:
         """Is ``statement`` supported by the cited ``excerpts``?"""
 
+        return self.support_with_usage(statement, excerpts)[0]
+
+    def support_with_usage(
+        self, statement: str, excerpts: Sequence[str]
+    ) -> tuple[SupportVerdict, JudgeUsage]:
         if not excerpts:
             raise ValueError("support needs at least one excerpt")
         numbered = "\n\n".join(
             f"[{index}] {excerpt}" for index, excerpt in enumerate(excerpts, start=1)
         )
         user = f"Excerpts:\n{numbered}\n\nStatement:\n{statement}"
-        return self.complete_json(SUPPORT_SYSTEM, user, SupportVerdict)
+        return self.complete_json_with_usage(SUPPORT_SYSTEM, user, SupportVerdict)
 
     def correctness(self, question: str, reference: str, answer: str) -> CorrectnessVerdict:
         """Grade ``answer`` against the human ``reference`` answer, 1 to 5."""

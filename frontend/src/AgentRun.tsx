@@ -2,6 +2,8 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 
 import { papersLabel } from "./agentEvents";
 import type { AgentPlan, AgentResult } from "./api";
+import { AnswerFeedback, ClaimFeedback } from "./Feedback";
+import { tokensAndCost } from "./format";
 import type { AgentRunState } from "./useAgentRun";
 
 const CITATION = /(\[\d+\])/;
@@ -81,6 +83,15 @@ function ResultView({ result }: { result: AgentResult }) {
   const sourceIds = new Set(result.sources.map((source) => source.source_id));
   const paragraphs = result.answer.split(/\n\n+/).filter(Boolean);
   const usage = result.usage;
+  const rateable =
+    !result.insufficient_evidence &&
+    result.status !== "rejected" &&
+    result.status !== "awaiting_approval";
+  const tokens =
+    (usage.input_tokens ?? 0) +
+    (usage.output_tokens ?? 0) +
+    (usage.judge_input_tokens ?? 0) +
+    (usage.judge_output_tokens ?? 0);
   return (
     <section className="search-results" aria-label="Answer and sources">
       <h3>Answer to “{result.question}”</h3>
@@ -88,18 +99,34 @@ function ResultView({ result }: { result: AgentResult }) {
         <p>The plan was rejected, so the agent did not run.</p>
       ) : (
         paragraphs.map((paragraph, index) => (
-          <p className="generated-answer" key={index}>
-            {withCitations(paragraph, sourceIds)}
-          </p>
+          <div className="claim-row" key={index}>
+            <p className="generated-answer">
+              {withCitations(paragraph, sourceIds)}
+            </p>
+            {rateable && (
+              <ClaimFeedback
+                requestId={result.request_id}
+                target={{ target: "statement", statement_index: index }}
+                label={paragraph}
+              />
+            )}
+          </div>
         ))
       )}
-      {result.status === "partial" && (
-        <p className="agent-note">
-          Some claims could not be verified against the cited passages; they are
-          left out of the answer and listed below.
-          {result.stop_reason ? ` Stopped early: ${result.stop_reason}.` : ""}
-        </p>
-      )}
+      {result.status === "partial" &&
+        (result.unverified.length > 0 ? (
+          <p className="agent-note">
+            Some claims could not be verified against the cited passages; they
+            are left out of the answer and listed below.
+            {result.stop_reason ? ` Stopped early: ${result.stop_reason}.` : ""}
+          </p>
+        ) : (
+          <p className="agent-note">
+            Stopped early
+            {result.stop_reason ? `: ${result.stop_reason}` : ""}. Every claim
+            shown was verified, but the answer may not cover everything asked.
+          </p>
+        ))}
       {result.comparison && result.comparison.rows.length > 0 && (
         <div className="comparison-wrap">
           <table className="comparison-table">
@@ -123,6 +150,15 @@ function ResultView({ result }: { result: AgentResult }) {
                       {cell.verified && cell.text ? (
                         <>
                           {cell.text} {citationList(cell.source_ids, sourceIds)}
+                          <ClaimFeedback
+                            requestId={result.request_id}
+                            target={{
+                              target: "cell",
+                              paper_id: row.paper_id,
+                              column: result.comparison?.columns[index] ?? "",
+                            }}
+                            label={`${row.paper_title} — ${result.comparison?.columns[index] ?? ""}`}
+                          />
                         </>
                       ) : (
                         <span className="muted-cell">No verified finding</span>
@@ -151,7 +187,17 @@ function ResultView({ result }: { result: AgentResult }) {
         {result.route === "agent"
           ? ` · ${String(usage.tool_calls)} tool calls · ${String(usage.judge_calls)} claim checks · ${String(usage.verify_rounds)} ${usage.verify_rounds === 1 ? "round" : "rounds"}`
           : ""}
+        {tokensAndCost(tokens, result.cost)}
+        {result.trace_url && (
+          <>
+            {" · "}
+            <a href={result.trace_url} target="_blank" rel="noreferrer">
+              Trace
+            </a>
+          </>
+        )}
       </p>
+      {rateable && <AnswerFeedback requestId={result.request_id} />}
       <h3>Sources</h3>
       <ol className="source-list">
         {result.sources.map((source) => (

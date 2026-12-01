@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 import AgentRunView from "./AgentRun";
+import { AnswerFeedback, ClaimFeedback } from "./Feedback";
+import { tokensAndCost } from "./format";
 import { useAgentRun } from "./useAgentRun";
 import {
   getAgentConfig,
@@ -342,9 +344,43 @@ export default function PaperWorkspace({
         {result && (
           <section className="search-results" aria-label="Answer and sources">
             <h3>Answer to “{result.question}”</h3>
-            <p className="generated-answer">{result.answer}</p>
+            {result.answer
+              .split(/\n\n+/)
+              .filter(Boolean)
+              .map((paragraph, index) => (
+                <div className="claim-row" key={index}>
+                  <p className="generated-answer">{paragraph}</p>
+                  {!result.insufficient_evidence && (
+                    <ClaimFeedback
+                      requestId={result.request_id}
+                      target={{ target: "statement", statement_index: index }}
+                      label={paragraph}
+                    />
+                  )}
+                </div>
+              ))}
             {!result.insufficient_evidence && (
               <p>Check the cited excerpts below to verify the answer.</p>
+            )}
+            {result.usage && (
+              <p className="agent-usage">
+                Quick answer · {result.usage.latency_seconds.toFixed(0)} s
+                {tokensAndCost(
+                  result.usage.input_tokens + result.usage.output_tokens,
+                  result.cost,
+                )}
+                {result.trace_url && (
+                  <>
+                    {" · "}
+                    <a href={result.trace_url} target="_blank" rel="noreferrer">
+                      Trace
+                    </a>
+                  </>
+                )}
+              </p>
+            )}
+            {!result.insufficient_evidence && (
+              <AnswerFeedback requestId={result.request_id} />
             )}
             <h3>Retrieved sources</h3>
             <p role="status">
