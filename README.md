@@ -101,7 +101,8 @@ Planned next:
 1. Evaluation on real papers: retrieval, grounding, citation accuracy and
    abstention, with an LLM judge checked against hand labels.
 2. Measure hybrid search and reranking against that evaluation.
-3. Paper comparison and literature review as a tool-calling agent.
+3. Paper comparison and literature review as a tool-calling agent: built behind
+   `AGENT_ENABLED` (API and web app), not yet measured.
 4. An MCP server so desktop AI assistants can query the paper library.
 5. Tracing with latency and cost per query, and an optional hosted-model mode.
 
@@ -265,6 +266,16 @@ DELETE /api/v1/papers/{id}    Delete paper vectors, stored PDF, and metadata
 POST /api/v1/papers/{id}/retry Requeue a failed ingestion attempt
 POST /api/v1/answers          Generate an answer with source references
 POST /api/v1/debug/retrieval  Inspect retrieval (development or explicit local opt-in)
+```
+
+With `AGENT_ENABLED=true` (see [Agentic comparison and literature review](#agentic-comparison-and-literature-review)):
+
+```text
+POST /api/v1/agent/answers                 Routed answer: single pass or the agent (JSON)
+POST /api/v1/agent/answers/stream          The same, as server-sent progress events
+GET  /api/v1/agent/runs/{id}               Run status, plan and result
+POST /api/v1/agent/runs/{id}/resume        Approve, edit or reject a paused plan (JSON)
+POST /api/v1/agent/runs/{id}/resume/stream The same, as server-sent events
 ```
 
 The readiness endpoint returns HTTP 503 when any required dependency or Ollama
@@ -487,3 +498,96 @@ Nginx allows time for both operations. Output is returned once complete.
 No cloud model or tracing service is configured. The implementation uses
 `langchain-core` and `langchain-ollama`; the existing PDF, embedding, and Qdrant
 adapters remain responsible for ingestion and retrieval.
+
+## Agentic comparison and literature review
+
+Off by default. With `AGENT_ENABLED=true` the `/api/v1/agent` routes are mounted
+and the web app shows an **Answer mode** choice under the question box: **Auto**
+(the router decides), **Quick answer** (the original `/api/v1/answers` path) or
+**Deep comparison** (always the agent), plus an optional **Review the plan before
+it runs**. While the agent works, its steps appear as they happen; the result
+shows the answer with clickable `[n]` citations, the comparison table, and the
+claims that could not be verified. "Stop waiting" stops the browser waiting; the
+run itself still finishes on the server. With the agent off, the web app looks
+and works as before.
+
+**Routing.** Every question to `/agent/answers` first goes to a small LLM
+classifier. Lookups (a fact, a number, a definition) stay on the existing
+single-pass pipeline and return its answer unchanged. Comparisons, literature
+reviews and multi-part questions go to the agent. `"mode": "agent"` or
+`"mode": "single_pass"` in the request skips the classifier. If the classifier
+fails, the request falls back to single pass and says so in `route_reason`.
+
+**The agent** is a LangGraph graph:
+
+1. **plan** breaks the request into sub-questions per paper and picks up to six
+   aspects (for example method, dataset, metric, result, limitation) that become
+   the columns of a comparison table.
+2. **approve** (optional): with `"require_plan_approval": true` the run pauses
+   and returns `status: "awaiting_approval"` with its `run_id`. Resume with
+   `{"approved": true}`, an edited `plan`, or `{"approved": false}`.
+3. **research** calls typed tools in a loop: `search_papers(query, papers, k)`,
+   `get_page(paper, page)`, `list_papers()` and `get_metadata(paper)`. The tools
+   wrap the existing retrieval and paper services, can only reach the selected
+   papers, and number every passage they return as evidence. Page reads return
+   at most 4,000 characters, with a truncation flag; the cited excerpt is exactly
+   that text. Invalid calls get an
+   error back that the model can correct, and are counted.
+4. **coverage** searches directly for any paper the model gathered nothing for,
+   so a model that skips tool calls still produces a grounded answer.
+5. **extract** pulls one finding per aspect per paper, each with evidence numbers
+   from that paper only.
+6. **synthesize** writes the comparison or review as cited statements.
+7. **verify** checks every table cell and statement against its cited passages
+   with the same judge the evaluation harness uses. Unsupported claims go back to
+   the planner for another round, up to `AGENT_MAX_VERIFY_ROUNDS` (default 3),
+   but only while each round reduces them and the tool-call budget still allows
+   new searches. A claim the judge could not check
+   (for example, unusable judge output) is reported with the error and does not
+   trigger another round. A later round can verify fewer claims than an earlier
+   one, so the round that verified the most is the one returned
+   (`verified_round`).
+8. **finalize** presents only supported claims. Anything that never verified is
+   listed in `unverified` and the status is `partial`; if nothing verified, the
+   answer is the usual insufficient-evidence message.
+
+The response keeps the single-pass format (`answer` paragraphs ending in `[n]`
+markers, and `sources`), and adds `route`, `status`, `plan`, `comparison` (rows =
+papers, columns = aspects, each cell with its sources and a `verified` flag),
+`unverified`, `stop_reason` and `usage` (steps, model calls, tool calls, invalid
+tool calls, fallback searches, verifier calls, verify rounds, tokens, latency).
+
+**Budgets.** `AGENT_MAX_STEPS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_TOKEN_BUDGET` and
+`AGENT_TIMEOUT_SECONDS` are checked between stages and between per-paper calls;
+fallback searches share the tool-call budget. Each model call is capped by
+`AGENT_CALL_TIMEOUT_SECONDS`, and the graph has an overall deadline. When one runs out the agent stops gathering
+evidence, finishes with what it has, and names the budget in `stop_reason`.
+Token counts are what the model server reports; verifier calls are counted but
+their tokens are not. One completed call can exceed the remaining token budget;
+no further model calls start after it is exhausted. A provider request already
+in flight may finish after the graph stops waiting for it.
+
+**Checkpoints.** Runs are checkpointed in SQLite at `AGENT_CHECKPOINT_PATH`, so a
+paused run survives a backend restart.
+
+**Models.** The agent uses the local Ollama model by default
+(`AGENT_MODEL` empty means `OLLAMA_GENERATION_MODEL`). Small local models can be
+unreliable at tool calling; the coverage step and the verifier limit the damage,
+but measure it before relying on it. To use a hosted model, set
+`AGENT_PROVIDER=openai`, `AGENT_BASE_URL`, `AGENT_MODEL` and `AGENT_API_KEY`;
+any OpenAI-compatible API works (OpenAI, OpenRouter, Groq, Together, a
+self-hosted vLLM server). If the provider rejects JSON-schema output, set
+`AGENT_STRUCTURED_OUTPUT=json_mode`. The verifier uses the same endpoint unless
+`EVAL_JUDGE_BASE_URL` or `EVAL_JUDGE_MODEL` is set. A hosted provider receives
+the question, paper titles and the retrieved passages.
+
+**Streaming.** The `/stream` endpoints send server-sent events as the run
+progresses: `route`, `plan`, `tool_call`, `tool_result`, `findings`,
+`synthesis`, `verification`, `awaiting_approval`, then `final` (the same body as
+the JSON endpoint) or `error`. The first event, `route`, carries the `run_id`, so a
+client can check `GET /agent/runs/{id}` while the run continues. The packaged Nginx config allows agent requests
+up to about an hour.
+
+**Measuring it.** Run the evaluation through the agent endpoint and compare it
+with the single-pass baseline; see "Agent runs" in
+[`evals/README.md`](evals/README.md).

@@ -92,3 +92,217 @@ export function answerQuestion(
     body: JSON.stringify({ question, paper_ids: paperIds, limit: 8 }),
   });
 }
+
+// --- Agent (Upgrade E): available only when the backend sets AGENT_ENABLED=true ---
+
+export type AgentMode = "auto" | "single_pass" | "agent";
+
+export interface AgentConfig {
+  enabled: boolean;
+  provider: string | null;
+  model: string | null;
+  max_verify_rounds: number;
+  timeout_seconds: number;
+}
+
+export interface AgentPlan {
+  task: "comparison" | "literature_review" | "multi_part";
+  aspects: string[];
+  steps: { question: string; papers: string[]; aspect: string }[];
+}
+
+export interface AgentSource {
+  source_id: number;
+  paper_id: string;
+  paper_title: string;
+  page_number: number;
+  chunk_id: string | null;
+  excerpt: string;
+  score: number | null;
+  section: string | null;
+  origin: "search" | "page";
+}
+
+export interface ComparisonTable {
+  columns: string[];
+  rows: {
+    paper_id: string;
+    paper_title: string;
+    cells: { text: string | null; source_ids: number[]; verified: boolean }[];
+  }[];
+}
+
+export interface AgentResult {
+  run_id: string | null;
+  route: "single_pass" | "agent";
+  route_reason: string;
+  status:
+    | "completed"
+    | "partial"
+    | "insufficient_evidence"
+    | "awaiting_approval"
+    | "rejected";
+  question: string;
+  paper_ids: string[];
+  answer: string;
+  insufficient_evidence: boolean;
+  sources: AgentSource[];
+  plan: AgentPlan | null;
+  comparison: ComparisonTable | null;
+  unverified: string[];
+  stop_reason: string | null;
+  verified_round: number | null;
+  usage: {
+    steps: number;
+    llm_calls: number;
+    tool_calls: number;
+    invalid_tool_calls: number;
+    judge_calls: number;
+    verify_rounds: number;
+    latency_seconds: number;
+  };
+}
+
+export type AgentEvent =
+  | {
+      type: "route";
+      data: { route: string; reason: string; run_id: string | null };
+    }
+  | { type: "plan"; data: AgentPlan & { round: number } }
+  | { type: "awaiting_approval"; data: { run_id: string; plan: AgentPlan } }
+  | {
+      type: "tool_call";
+      data: { name: string; args: Record<string, unknown>; valid: boolean };
+    }
+  | {
+      type: "tool_result";
+      data: {
+        name: string;
+        valid?: boolean;
+        evidence: number[];
+        fallback?: boolean;
+        paper?: string;
+        error?: string | null;
+      };
+    }
+  | { type: "findings"; data: { findings: Record<string, unknown[]> } }
+  | {
+      type: "synthesis";
+      data: { insufficient_evidence: boolean; statements: unknown[] };
+    }
+  | {
+      type: "verification";
+      data: {
+        round: number;
+        claims: number;
+        supported: number;
+        replan: boolean;
+      };
+    }
+  | { type: "final"; data: AgentResult }
+  | { type: "error"; data: { detail: string } };
+
+/** Returns null when the agent is switched off (the route is not mounted). */
+export async function getAgentConfig(): Promise<AgentConfig | null> {
+  try {
+    const response = await fetch("/api/v1/agent/config", {
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) return null;
+    return (await response.json()) as AgentConfig;
+  } catch {
+    return null;
+  }
+}
+
+/** Read a server-sent event stream, calling ``onEvent`` for each event. */
+async function readEvents(
+  path: string,
+  body: unknown,
+  onEvent: (event: AgentEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok || !response.body) {
+    const detail: unknown = await response.json().catch(() => null);
+    throw new Error(
+      detail &&
+        typeof detail === "object" &&
+        "detail" in detail &&
+        typeof detail.detail === "string"
+        ? detail.detail
+        : `Request failed with status ${String(response.status)}`,
+    );
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let terminal = false;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let end = buffer.indexOf("\n\n");
+    while (end >= 0) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      let type = "";
+      let data = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event: ")) type = line.slice(7);
+        else if (line.startsWith("data: ")) data += line.slice(6);
+      }
+      if (type && data) {
+        const payload: unknown = JSON.parse(data);
+        onEvent({ type, data: payload } as AgentEvent);
+        terminal ||= type === "final" || type === "error";
+      }
+      end = buffer.indexOf("\n\n");
+    }
+  }
+  if (!terminal) {
+    throw new Error(
+      "The progress stream ended before a result arrived. Check the run status.",
+    );
+  }
+}
+
+export function streamAgentAnswer(
+  request: {
+    question: string;
+    paper_ids: string[];
+    mode: AgentMode;
+    require_plan_approval: boolean;
+  },
+  onEvent: (event: AgentEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return readEvents(
+    "/api/v1/agent/answers/stream",
+    { ...request, limit: 8 },
+    onEvent,
+    signal,
+  );
+}
+
+export function streamPlanDecision(
+  runId: string,
+  approved: boolean,
+  onEvent: (event: AgentEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return readEvents(
+    `/api/v1/agent/runs/${encodeURIComponent(runId)}/resume/stream`,
+    { approved },
+    onEvent,
+    signal,
+  );
+}

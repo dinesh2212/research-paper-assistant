@@ -4,15 +4,23 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import aiosqlite
 import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from research_paper_assistant import __version__
+from research_paper_assistant.agent.graph import AgentLimits
+from research_paper_assistant.agent.llm import build_agent_models
+from research_paper_assistant.agent.service import AgentService
+from research_paper_assistant.agent.tools import PaperTools
+from research_paper_assistant.agent.verify import JudgeVerifier, judge_config_for_agent
 from research_paper_assistant.api.router import api_router
+from research_paper_assistant.api.routes.agent import router as agent_router
 from research_paper_assistant.api.routes.retrieval import router as retrieval_router
 from research_paper_assistant.core.config import Settings, get_settings
 from research_paper_assistant.db import Database
+from research_paper_assistant.evaluation.judge import Judge
 from research_paper_assistant.services.answers import AnswerService, build_answer_chain
 from research_paper_assistant.services.health import HealthChecker, HealthService
 from research_paper_assistant.services.indexing import OllamaEmbedder, QdrantStore
@@ -29,6 +37,7 @@ def create_app(
     indexing_transport: httpx.AsyncBaseTransport | None = None,
     retrieval_service: RetrievalService | None = None,
     answer_service: AnswerService | None = None,
+    agent_service: AgentService | None = None,
 ) -> FastAPI:
     """Create a configured FastAPI application."""
 
@@ -40,6 +49,8 @@ def create_app(
         http_client: httpx.AsyncClient | None = None
         indexing_client: httpx.AsyncClient | None = None
         ingestion_worker: IngestionWorker | None = None
+        checkpoint_connection: aiosqlite.Connection | None = None
+        verifier: JudgeVerifier | None = None
 
         if paper_service is None or health_checker is None:
             database = Database(app_settings.database_url)
@@ -103,6 +114,35 @@ def create_app(
                 build_answer_chain(app_settings),
                 app_settings.generation_timeout_seconds,
             )
+            if agent_service is None and app_settings.agent_enabled:
+                # Imported here so the optional checkpointer loads only when enabled.
+                from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+                checkpoint_path = app_settings.agent_checkpoint_path
+                checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+                checkpoint_connection = await aiosqlite.connect(str(checkpoint_path))
+                checkpointer = AsyncSqliteSaver(checkpoint_connection)
+                await checkpointer.setup()
+                verifier = JudgeVerifier(Judge(judge_config_for_agent(app_settings)))
+                application.state.agent_info = {
+                    "provider": app_settings.agent_provider,
+                    "model": app_settings.agent_resolved_model,
+                }
+                application.state.agent_service = AgentService(
+                    runtime_paper_service,
+                    application.state.answer_service,
+                    build_agent_models(app_settings),
+                    PaperTools(runtime_paper_service, application.state.retrieval_service),
+                    verifier,
+                    checkpointer,
+                    AgentLimits(
+                        max_steps=app_settings.agent_max_steps,
+                        max_tool_calls=app_settings.agent_max_tool_calls,
+                        max_verify_rounds=app_settings.agent_max_verify_rounds,
+                        token_budget=app_settings.agent_token_budget,
+                        timeout_seconds=app_settings.agent_timeout_seconds,
+                    ),
+                )
         else:
             application.state.paper_service = paper_service
 
@@ -123,8 +163,15 @@ def create_app(
                 await ingestion_worker.start()
             yield
         finally:
+            running_agent = getattr(application.state, "agent_service", None)
+            if running_agent is not None:
+                await running_agent.close()
             if ingestion_worker is not None:
                 await ingestion_worker.stop()
+            if verifier is not None:
+                verifier.close()
+            if checkpoint_connection is not None:
+                await checkpoint_connection.close()
             if indexing_client is not None:
                 await indexing_client.aclose()
             if http_client is not None:
@@ -146,6 +193,8 @@ def create_app(
         application.state.retrieval_service = retrieval_service
     if answer_service is not None:
         application.state.answer_service = answer_service
+    if agent_service is not None:
+        application.state.agent_service = agent_service
     application.add_middleware(
         CORSMiddleware,
         allow_origins=app_settings.cors_origins,
@@ -154,6 +203,8 @@ def create_app(
         allow_headers=["*"],
     )
     application.include_router(api_router, prefix=app_settings.api_prefix)
+    if app_settings.agent_enabled or agent_service is not None:
+        application.include_router(agent_router, prefix=app_settings.api_prefix)
     if app_settings.app_env != "production" or app_settings.retrieval_debug_enabled:
         application.include_router(retrieval_router, prefix=app_settings.api_prefix)
 

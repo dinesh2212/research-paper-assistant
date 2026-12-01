@@ -27,6 +27,9 @@ describe("App", () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation((input) => {
+        // The agent is off in these tests: its config route is not mounted.
+        if (input === "/api/v1/agent/config")
+          return Promise.resolve(json({ detail: "Not Found" }, 404));
         if (input === "/api/v1/health/ready")
           return Promise.resolve(json(healthResponse));
         if (input === "/api/v1/papers")
@@ -105,6 +108,9 @@ describe("App", () => {
   it("shows retrieval errors, permits retry, and explains empty results", async () => {
     let attempts = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      // The agent is off in these tests: its config route is not mounted.
+      if (input === "/api/v1/agent/config")
+        return Promise.resolve(json({ detail: "Not Found" }, 404));
       if (input === "/api/v1/health/ready")
         return Promise.resolve(json(healthResponse));
       if (input === "/api/v1/papers")
@@ -162,6 +168,9 @@ describe("App", () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation((input, init) => {
+        // The agent is off in these tests: its config route is not mounted.
+        if (input === "/api/v1/agent/config")
+          return Promise.resolve(json({ detail: "Not Found" }, 404));
         if (input === "/api/v1/health/ready")
           return Promise.resolve(json(healthResponse));
         if (init?.method === "POST") {
@@ -207,6 +216,9 @@ describe("App", () => {
 
   it("shows upload errors and ingestion failure details", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      // The agent is off in these tests: its config route is not mounted.
+      if (input === "/api/v1/agent/config")
+        return Promise.resolve(json({ detail: "Not Found" }, 404));
       if (input === "/api/v1/health/ready")
         return Promise.resolve(json(healthResponse));
       if (init?.method === "POST")
