@@ -1,6 +1,6 @@
 """Small, validated HTTP adapters for local embeddings and vector storage."""
 
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 from uuid import UUID
 
@@ -50,13 +50,32 @@ class OllamaEmbedder:
         return vectors
 
 
+DENSE_VECTOR = "dense"
+SPARSE_VECTOR = "bm25"
+BM25_MODEL = "qdrant/bm25"
+IndexSchema = Literal["dense", "hybrid"]
+
+
 class QdrantStore:
+    """Qdrant collection adapter.
+
+    ``schema="dense"`` is the original single unnamed vector. ``schema="hybrid"``
+    stores a named dense vector plus a BM25 sparse vector that Qdrant computes
+    from the chunk text on the server (Qdrant 1.15.2 or later).
+    """
+
     def __init__(
-        self, client: httpx.AsyncClient, url: str, collection: str, dimensions: int
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        collection: str,
+        dimensions: int,
+        schema: IndexSchema = "dense",
     ) -> None:
         self.client = client
         self.collection_url = f"{url.rstrip('/')}/collections/{quote(collection, safe='')}"
         self.dimensions = dimensions
+        self.schema: IndexSchema = schema
 
     async def _request(
         self,
@@ -89,20 +108,33 @@ class QdrantStore:
             ) from exc
 
     async def ensure_collection(self) -> None:
+        dense = {"size": self.dimensions, "distance": "Cosine"}
         data = await self._request("GET", missing_ok=True)
         if data is None:
-            await self._request(
-                "PUT",
-                body={
-                    "vectors": {"size": self.dimensions, "distance": "Cosine"},
-                },
+            body: dict[str, Any] = (
+                {"vectors": dense}
+                if self.schema == "dense"
+                else {
+                    "vectors": {DENSE_VECTOR: dense},
+                    "sparse_vectors": {SPARSE_VECTOR: {"modifier": "idf"}},
+                }
             )
+            await self._request("PUT", body=body)
         else:
-            vectors = data.get("result", {}).get("config", {}).get("params", {}).get("vectors", {})
-            if vectors.get("size") != self.dimensions or vectors.get("distance") != "Cosine":
+            params = data.get("result", {}).get("config", {}).get("params", {})
+            vectors = params.get("vectors", {})
+            sparse = None
+            if self.schema == "hybrid":
+                vectors = vectors.get(DENSE_VECTOR, {})
+                sparse = (params.get("sparse_vectors") or {}).get(SPARSE_VECTOR)
+            if (
+                vectors.get("size") != self.dimensions
+                or vectors.get("distance") != "Cosine"
+                or (self.schema == "hybrid" and (not sparse or sparse.get("modifier") != "idf"))
+            ):
                 raise IndexingError(
                     "Qdrant collection has incompatible vectors. Configure a new "
-                    "collection for this embedding model."
+                    "collection for this embedding model and index schema."
                 )
         await self._request(
             "PUT",
@@ -130,23 +162,65 @@ class QdrantStore:
         model: str,
         limit: int = 20,
         score_threshold: float | None = None,
+        *,
+        text: str | None = None,
+        mode: Literal["dense", "hybrid"] = "dense",
     ) -> list[ScoredChunk]:
+        """Dense search, or dense plus BM25 fused with Reciprocal Rank Fusion.
+
+        In hybrid mode the score threshold applies to the dense prefetch only;
+        the returned scores are RRF scores, not cosine similarities.
+        """
+
         if not paper_ids:
             raise IndexingError("Retrieval requires an explicit paper selection")
-        body: dict[str, Any] = {
-            "query": vector,
-            "filter": {
-                "must": [
-                    {"key": "paper_id", "match": {"any": [str(value) for value in paper_ids]}},
-                    {"key": "embedding_model", "match": {"value": model}},
-                ]
-            },
-            "limit": limit,
-            "with_payload": True,
-            "with_vector": True,
+        if mode == "hybrid" and (self.schema != "hybrid" or not text):
+            raise IndexingError("Hybrid retrieval needs a hybrid index and the query text")
+        query_filter = {
+            "must": [
+                {"key": "paper_id", "match": {"any": [str(value) for value in paper_ids]}},
+                {"key": "embedding_model", "match": {"value": model}},
+            ]
         }
-        if score_threshold is not None:
-            body["score_threshold"] = score_threshold
+        body: dict[str, Any]
+        if mode == "hybrid":
+            dense_prefetch: dict[str, Any] = {
+                "query": vector,
+                "using": DENSE_VECTOR,
+                "filter": query_filter,
+                "limit": limit,
+            }
+            if score_threshold is not None:
+                dense_prefetch["score_threshold"] = score_threshold
+            body = {
+                "prefetch": [
+                    dense_prefetch,
+                    {
+                        "query": {"text": text, "model": BM25_MODEL},
+                        "using": SPARSE_VECTOR,
+                        "filter": query_filter,
+                        "limit": limit,
+                    },
+                ],
+                "query": {"fusion": "rrf"},
+                "filter": query_filter,
+                "limit": limit,
+                "with_payload": True,
+                "with_vector": [DENSE_VECTOR],
+            }
+        else:
+            body = {
+                "query": vector,
+                "filter": query_filter,
+                "limit": limit,
+                "with_payload": True,
+                "with_vector": True,
+            }
+            if self.schema == "hybrid":
+                body["using"] = DENSE_VECTOR
+                body["with_vector"] = [DENSE_VECTOR]
+            if score_threshold is not None:
+                body["score_threshold"] = score_threshold
         data = await self._request("POST", "/points/query", body)
         try:
             result = QueryResult.model_validate(data["result"] if data is not None else None)
@@ -164,20 +238,28 @@ class QdrantStore:
         vectors: list[list[float]],
         model: str,
     ) -> None:
-        points = [
-            {
-                "id": chunk.id,
-                "vector": vector,
-                "payload": {
-                    "paper_id": paper_id,
-                    "paper_title": title,
-                    "page_number": chunk.page_number,
-                    "chunk_id": chunk.id,
-                    "chunk_index": chunk.chunk_index,
-                    "text": chunk.text,
-                    "embedding_model": model,
-                },
+        points = []
+        for chunk, vector in zip(chunks, vectors, strict=True):
+            payload: dict[str, Any] = {
+                "paper_id": paper_id,
+                "paper_title": title,
+                "page_number": chunk.page_number,
+                "chunk_id": chunk.id,
+                "chunk_index": chunk.chunk_index,
+                "text": chunk.text,
+                "embedding_model": model,
             }
-            for chunk, vector in zip(chunks, vectors, strict=True)
-        ]
+            if chunk.section is not None:
+                payload["section"] = chunk.section
+            if chunk.is_references:
+                payload["is_references"] = True
+            point_vector: Any = (
+                vector
+                if self.schema == "dense"
+                else {
+                    DENSE_VECTOR: vector,
+                    SPARSE_VECTOR: {"text": chunk.text, "model": BM25_MODEL},
+                }
+            )
+            points.append({"id": chunk.id, "vector": point_vector, "payload": payload})
         await self._request("PUT", "/points?wait=true", {"points": points})

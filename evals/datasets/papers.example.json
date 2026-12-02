@@ -1,0 +1,18 @@
+[
+  {
+    "key": "attention",
+    "title": "Attention Is All You Need",
+    "file_name": "attention.pdf",
+    "source_url": "https://arxiv.org/abs/1706.03762",
+    "license": "check the arXiv licence before adding",
+    "field": "machine learning"
+  },
+  {
+    "key": "example-two",
+    "title": "Replace with a second real paper",
+    "file_name": "example-two.pdf",
+    "source_url": "https://arxiv.org/abs/XXXX.XXXXX",
+    "license": "CC BY 4.0",
+    "field": "replace"
+  }
+]

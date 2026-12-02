@@ -1,9 +1,9 @@
 """Contracts for inspecting retrieval before connecting answer generation."""
 
-from typing import Self
+from typing import Any, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class RetrievalRequest(BaseModel):
@@ -31,6 +31,7 @@ class RetrievedSource(BaseModel):
     chunk_id: UUID
     excerpt: str
     score: float
+    section: str | None = None
 
 
 class RetrievalResponse(BaseModel):
@@ -47,6 +48,8 @@ class ChunkPayload(BaseModel):
     chunk_index: int = Field(ge=0)
     text: str = Field(min_length=1)
     embedding_model: str
+    section: str | None = None
+    is_references: bool = False
 
 
 class ScoredChunk(BaseModel):
@@ -58,6 +61,14 @@ class ScoredChunk(BaseModel):
     score: float
     payload: ChunkPayload
     vector: list[float] = Field(min_length=1)
+
+    @field_validator("vector", mode="before")
+    @classmethod
+    def dense_vector(cls, value: Any) -> Any:
+        # Hybrid collections use named vectors; only the dense one is requested.
+        if isinstance(value, dict):
+            return value.get("dense")
+        return value
 
 
 class QueryResult(BaseModel):

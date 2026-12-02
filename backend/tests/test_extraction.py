@@ -184,3 +184,53 @@ def test_clean_title_normalizes_whitespace_and_rejects_short_text() -> None:
     assert clean_title("  Learning   to  Rank\n Papers. ") == "Learning to Rank Papers"
     assert clean_title("abc") is None
     assert clean_title(None) is None
+
+
+def _write_lines(page: pymupdf.Page, x: float, y: float, lines: list[str]) -> None:
+    for index, line in enumerate(lines):
+        page.insert_text((x, y + index * 14), line, fontsize=10)
+
+
+def test_two_column_pages_are_read_column_by_column(tmp_path: Path) -> None:
+    path = tmp_path / "two-column.pdf"
+    with pymupdf.open() as doc:  # type: ignore[no-untyped-call]
+        page = doc.new_page(width=612, height=792)
+        page.insert_text((150, 60), "A Spanning Paper Title", fontsize=16)
+        _write_lines(page, 54, 110, ["Left one alpha", "Left one beta"])
+        _write_lines(page, 54, 170, ["Left two gamma", "Left two delta"])
+        _write_lines(page, 318, 110, ["Right one epsilon", "Right one zeta"])
+        _write_lines(page, 318, 170, ["Right two eta", "Right two theta"])
+        page.insert_text(
+            (54, 260), "Figure 1: A caption that runs across both of the columns here", fontsize=10
+        )
+        _write_lines(page, 54, 300, ["Left three iota"])
+        _write_lines(page, 318, 300, ["Right three kappa"])
+        doc.save(path)
+    (only,) = extract_pages(path)
+    order = [
+        "A Spanning Paper Title",
+        "Left one alpha",
+        "Left two delta",
+        "Right one epsilon",
+        "Right two theta",
+        "Figure 1",
+        "Left three iota",
+        "Right three kappa",
+    ]
+    positions = [only.text.index(marker) for marker in order]
+    assert positions == sorted(positions)
+    # Lines of the two columns are never interleaved.
+    assert "alpha Right" not in only.text and "beta Left one" not in only.text
+
+
+def test_single_column_pages_keep_top_to_bottom_order(tmp_path: Path) -> None:
+    path = tmp_path / "one-column.pdf"
+    with pymupdf.open() as doc:  # type: ignore[no-untyped-call]
+        page = doc.new_page(width=612, height=792)
+        page.insert_text((72, 300), "Second paragraph of body text that runs wide", fontsize=10)
+        page.insert_text((72, 100), "First paragraph of body text that runs wide", fontsize=10)
+        page.insert_text((420, 760), "7", fontsize=9)
+        doc.save(path)
+    (only,) = extract_pages(path)
+    assert only.text.index("First paragraph") < only.text.index("Second paragraph")
+    assert only.text.endswith("7")
