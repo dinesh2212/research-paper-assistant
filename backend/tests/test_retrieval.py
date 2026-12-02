@@ -367,3 +367,26 @@ async def test_deletion_cannot_invalidate_sources_during_retrieval(
         await searching
         if deletion is not None:
             await deletion
+
+
+async def test_public_search_endpoint_matches_debug_retrieval(
+    search_runtime: SearchRuntime, settings: Settings
+) -> None:
+    paper_id = await search_runtime.add_paper()
+    search_runtime.remote.points = [point(paper_id, text="Public search evidence")]
+    body = {"question": "What evidence?", "paper_ids": [paper_id], "limit": 3}
+    public = await search_runtime.api.post("/api/v1/search", json=body)
+    debug = await search_runtime.api.post(ENDPOINT, json=body)
+    assert public.status_code == 200
+    assert public.json() == debug.json()
+    assert public.json()["sources"][0]["excerpt"] == "Public search evidence"
+    missing = await search_runtime.api.post(
+        "/api/v1/search", json={**body, "paper_ids": [str(uuid4())]}
+    )
+    assert missing.status_code == 404
+
+    # Unlike the debug route, search stays available in production.
+    settings.app_env = "production"
+    settings.retrieval_debug_enabled = False
+    paths = create_app(settings, StubHealthChecker()).openapi()["paths"]
+    assert "/api/v1/search" in paths and ENDPOINT not in paths

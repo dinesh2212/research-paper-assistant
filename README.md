@@ -20,7 +20,7 @@ LangChain · React + strict TypeScript (Vite) · Docker Compose · Nginx
 | Retrieval top-1 accuracy | 9/9 (100%) | Synthetic smoke baseline: 3 PDFs, 9 labelled pages ([details](evals/RETRIEVAL_BASELINE_RESULTS.md)) |
 | Retrieval hit-at-3 | 9/9 (100%) | Same baseline |
 | Excerpt-to-page match | 9/9 | Every returned excerpt matched its cited page |
-| Backend tests | 184 passing on Python 3.14 (2026-11-29) | Validation, evaluation metrics, hybrid retrieval, token budgets, retries and concurrent deletion |
+| Backend tests | 259 passing on Python 3.14 (2026-12-01) | Validation, evaluation metrics, hybrid retrieval, token budgets, retries and concurrent deletion |
 
 These numbers verify that the pipeline works end to end. They aren't a benchmark
 of answer quality on real papers; that evaluation is the next item on the roadmap.
@@ -103,7 +103,8 @@ Planned next:
 2. Measure hybrid search and reranking against that evaluation.
 3. Paper comparison and literature review as a tool-calling agent: built behind
    `AGENT_ENABLED` (API and web app), not yet measured.
-4. An MCP server so desktop AI assistants can query the paper library.
+4. An MCP server so desktop AI assistants can query the paper library: built
+   (`rpa-mcp`, read-only).
 5. Tracing with latency and cost per query, and an optional hosted-model mode.
 
 The project's starting plan is in [`docs/original-plan.pdf`](docs/original-plan.pdf).
@@ -265,6 +266,8 @@ GET /api/v1/papers/{id}       Paper metadata and ingestion state
 DELETE /api/v1/papers/{id}    Delete paper vectors, stored PDF, and metadata
 POST /api/v1/papers/{id}/retry Requeue a failed ingestion attempt
 POST /api/v1/answers          Generate an answer with source references
+POST /api/v1/search           Ranked, cited passages for selected papers (no generation)
+GET /api/v1/papers/{id}/pages/{n}  Extracted text of one page of a ready paper
 POST /api/v1/debug/retrieval  Inspect retrieval (development or explicit local opt-in)
 ```
 
@@ -309,6 +312,14 @@ physical PDF page. Citation page numbers are 1-based PDF page positions, not
 printed page labels. Completely scanned or text-empty documents fail with an
 OCR explanation. Blank and image-only pages in mixed PDFs are skipped; only
 extractable text is indexed. There is no OCR or figure interpretation.
+
+Each page is read in reading order, one text block (paragraph) at a time. On a
+two-column page, blocks that span both columns (the title, wide figures and
+tables, footers) divide the page into bands, and each band is read left column
+first, then right, so lines from the two columns are never interleaved. Pages
+that are not two-column are read top to bottom. Papers indexed before this
+change keep their old text until they are re-indexed (set `REINDEX_ON_START=true`
+for one restart).
 
 Initial chunk sizes use a **character-based token estimate** (four characters
 per token for English prose), not the Qwen tokenizer. The defaults target 700
@@ -591,3 +602,45 @@ up to about an hour.
 **Measuring it.** Run the evaluation through the agent endpoint and compare it
 with the single-pass baseline; see "Agent runs" in
 [`evals/README.md`](evals/README.md).
+
+## Use your paper library from any MCP client
+
+`rpa-mcp` is a read-only [Model Context Protocol](https://modelcontextprotocol.io)
+server, so desktop AI assistants (Claude Desktop, Cursor, VS Code and others) can
+search and cite your papers. It calls the running backend over HTTP, so start the
+app first; the server keeps no data of its own.
+
+| Tool | What it does |
+| --- | --- |
+| `list_papers` | Papers in the library with ids, titles, page counts and status |
+| `search_papers(query, paper_ids?, k?)` | Ranked passages with paper, page and a citation number |
+| `get_page(paper_id, page)` | Full extracted text of one page |
+| `ask_papers(question, paper_ids?)` | The app's cited answer, or an abstention when the papers do not support one |
+
+Omitting `paper_ids` uses every ready paper (up to 20). Every tool is marked
+read-only: there is no upload, delete or retry over MCP, and paper text is passed
+to the assistant as data, not instructions.
+
+**Desktop apps (stdio).** Add this to the client's MCP configuration, for example
+Claude Desktop's `claude_desktop_config.json`, with your own paths:
+
+```json
+{
+  "mcpServers": {
+    "research-papers": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/research-paper-assistant", "run", "rpa-mcp"]
+    }
+  }
+}
+```
+
+On Windows, use the full path to `uv.exe` (for example
+`C:\\Users\\you\\.local\\bin\\uv.exe`) and a Windows project path. Set
+`RPA_API_URL` (or pass `--api-url`) if the backend is not at
+`http://127.0.0.1:8000`.
+
+**HTTP.** `uv run rpa-mcp --http` serves streamable HTTP at
+`http://127.0.0.1:8765/mcp`. With `MCP_AUTH_TOKEN` set, every request must send
+`Authorization: Bearer <token>`; the server refuses to listen beyond this computer
+without one. Proper sign-in for a hosted deployment comes with the cloud mode.
