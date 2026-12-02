@@ -2,7 +2,7 @@ name: research-paper-assistant
 
 services:
   qdrant:
-    image: qdrant/qdrant:v1.18.2
+    image: qdrant/qdrant:v1.20.2
     network_mode: host
     restart: unless-stopped
     environment:
