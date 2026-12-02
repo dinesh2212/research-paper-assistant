@@ -11,6 +11,25 @@ services:
     volumes:
       - qdrant_storage:/qdrant/storage
 
+  # Optional cross-encoder reranker (Upgrade D). Start it with
+  # `docker compose --profile rerank up` and set RERANKER_ENABLED=true.
+  reranker:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
+    profiles: ["rerank"]
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - --model-id
+      - ${RERANKER_MODEL:-BAAI/bge-reranker-v2-m3}
+      - --hostname
+      - 127.0.0.1
+      - --port
+      - "8081"
+    environment:
+      MAX_CLIENT_BATCH_SIZE: ${RERANKER_BATCH_SIZE:-32}
+    volumes:
+      - reranker_models:/data
+
   backend:
     build:
       context: .
@@ -43,6 +62,19 @@ services:
       CHUNK_OVERLAP_TOKENS: ${CHUNK_OVERLAP_TOKENS:-100}
       INGESTION_POLL_SECONDS: ${INGESTION_POLL_SECONDS:-1}
       RETRIEVAL_DEBUG_ENABLED: ${RETRIEVAL_DEBUG_ENABLED:-false}
+      INDEX_SCHEMA: ${INDEX_SCHEMA:-dense}
+      RETRIEVAL_MODE: ${RETRIEVAL_MODE:-dense}
+      RETRIEVAL_CANDIDATES: ${RETRIEVAL_CANDIDATES:-20}
+      RETRIEVAL_TIMEOUT_SECONDS: ${RETRIEVAL_TIMEOUT_SECONDS:-30}
+      CHUNKING_STRATEGY: ${CHUNKING_STRATEGY:-page}
+      CHUNK_TOKENIZER: ${CHUNK_TOKENIZER:-estimate}
+      REFERENCES_WEIGHT: ${REFERENCES_WEIGHT:-1.0}
+      RERANKER_ENABLED: ${RERANKER_ENABLED:-false}
+      RERANKER_URL: http://127.0.0.1:8081
+      RERANKER_CANDIDATES: ${RERANKER_CANDIDATES:-20}
+      RERANKER_BATCH_SIZE: ${RERANKER_BATCH_SIZE:-32}
+      REINDEX_ON_START: ${REINDEX_ON_START:-false}
+      HF_HOME: /app/data/hf-cache
       HEALTH_TIMEOUT_SECONDS: ${HEALTH_TIMEOUT_SECONDS:-3}
       CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173"]'
     volumes:
@@ -79,3 +111,5 @@ services:
 volumes:
   qdrant_storage:
     name: research-paper-qdrant-storage
+  reranker_models:
+    name: research-paper-reranker-models
