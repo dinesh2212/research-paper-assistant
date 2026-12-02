@@ -8,6 +8,10 @@ updates:
     groups:
       python-dependencies:
         patterns: ["*"]
+    # The server uses the MCP 1.x API; migrate and validate 2.x separately.
+    ignore:
+      - dependency-name: mcp
+        versions: [">=2"]
 
   # Frontend packages in frontend/package.json and package-lock.json
   - package-ecosystem: npm
