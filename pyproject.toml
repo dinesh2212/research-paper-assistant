@@ -14,12 +14,20 @@ dependencies = [
     "httpx>=0.28.1",
     "langchain-core>=1,<2",
     "langchain-ollama>=1,<2",
+    "langchain-openai>=1,<2",
+    "langgraph>=1,<2",
+    "langgraph-checkpoint-sqlite>=3,<4",
+    "mcp>=1.20,<2",
     "pydantic-settings>=2.10.1",
     "pymupdf>=1.28.2",
     "python-multipart>=0.0.32",
     "sqlalchemy[asyncio]>=2.0.41",
+    "tokenizers>=0.21",
     "uvicorn[standard]>=0.35.0",
 ]
+
+[project.scripts]
+rpa-mcp = "research_paper_assistant.mcp_server.server:main"
 
 [dependency-groups]
 dev = [

@@ -20,7 +20,7 @@ LangChain · React + strict TypeScript (Vite) · Docker Compose · Nginx
 | Retrieval top-1 accuracy | 9/9 (100%) | Synthetic smoke baseline: 3 PDFs, 9 labelled pages ([details](evals/RETRIEVAL_BASELINE_RESULTS.md)) |
 | Retrieval hit-at-3 | 9/9 (100%) | Same baseline |
 | Excerpt-to-page match | 9/9 | Every returned excerpt matched its cited page |
-| Backend tests | 121 passing on Python 3.14 (2026-11-28) | Validation, title detection, dependency failures, retrieval diversity, timeouts, concurrent deletion |
+| Backend tests | 259 passing on Python 3.14 (2026-12-01) | Validation, evaluation metrics, hybrid retrieval, token budgets, retries and concurrent deletion |
 
 These numbers verify that the pipeline works end to end. They aren't a benchmark
 of answer quality on real papers; that evaluation is the next item on the roadmap.
@@ -89,7 +89,7 @@ flowchart LR
 Current limitations:
 
 - Single user, single backend process (SQLite and in-process locks).
-- Dense vector search only; no keyword (hybrid) search or reranker yet.
+- Retrieval-quality options are experimental; real-paper quality gains are not measured yet.
 - Evaluation is a small synthetic smoke test; answers aren't scored yet.
 - Chunk sizes use a 4-characters-per-token estimate, not the model tokenizer.
 - No OCR: scanned PDFs are rejected; figures and tables aren't interpreted.
@@ -100,9 +100,11 @@ Planned next:
 
 1. Evaluation on real papers: retrieval, grounding, citation accuracy and
    abstention, with an LLM judge checked against hand labels.
-2. Hybrid search and reranking, measured against that evaluation.
-3. Paper comparison and literature review as a tool-calling agent.
-4. An MCP server so desktop AI assistants can query the paper library.
+2. Measure hybrid search and reranking against that evaluation.
+3. Paper comparison and literature review as a tool-calling agent: built behind
+   `AGENT_ENABLED` (API and web app), not yet measured.
+4. An MCP server so desktop AI assistants can query the paper library: built
+   (`rpa-mcp`, read-only).
 5. Tracing with latency and cost per query, and an optional hosted-model mode.
 
 The project's starting plan is in [`docs/original-plan.pdf`](docs/original-plan.pdf).
@@ -264,7 +266,19 @@ GET /api/v1/papers/{id}       Paper metadata and ingestion state
 DELETE /api/v1/papers/{id}    Delete paper vectors, stored PDF, and metadata
 POST /api/v1/papers/{id}/retry Requeue a failed ingestion attempt
 POST /api/v1/answers          Generate an answer with source references
+POST /api/v1/search           Ranked, cited passages for selected papers (no generation)
+GET /api/v1/papers/{id}/pages/{n}  Extracted text of one page of a ready paper
 POST /api/v1/debug/retrieval  Inspect retrieval (development or explicit local opt-in)
+```
+
+With `AGENT_ENABLED=true` (see [Agentic comparison and literature review](#agentic-comparison-and-literature-review)):
+
+```text
+POST /api/v1/agent/answers                 Routed answer: single pass or the agent (JSON)
+POST /api/v1/agent/answers/stream          The same, as server-sent progress events
+GET  /api/v1/agent/runs/{id}               Run status, plan and result
+POST /api/v1/agent/runs/{id}/resume        Approve, edit or reject a paused plan (JSON)
+POST /api/v1/agent/runs/{id}/resume/stream The same, as server-sent events
 ```
 
 The readiness endpoint returns HTTP 503 when any required dependency or Ollama
@@ -299,6 +313,14 @@ printed page labels. Completely scanned or text-empty documents fail with an
 OCR explanation. Blank and image-only pages in mixed PDFs are skipped; only
 extractable text is indexed. There is no OCR or figure interpretation.
 
+Each page is read in reading order, one text block (paragraph) at a time. On a
+two-column page, blocks that span both columns (the title, wide figures and
+tables, footers) divide the page into bands, and each band is read left column
+first, then right, so lines from the two columns are never interleaved. Pages
+that are not two-column are read top to bottom. Papers indexed before this
+change keep their old text until they are re-indexed (set `REINDEX_ON_START=true`
+for one restart).
+
 Initial chunk sizes use a **character-based token estimate** (four characters
 per token for English prose), not the Qwen tokenizer. The defaults target 700
 estimated tokens with 100 estimated tokens of overlap: at most 2,800 characters,
@@ -320,6 +342,12 @@ finish before a paper becomes ready.
 both development and Compose. If changing embedding models, use a new collection
 and rebuild the library; never mix embeddings from different models even if
 their dimensions match. The app does not migrate existing indexes automatically.
+
+Hybrid BM25 + dense search, optional reranking, section-aware chunking, and real
+tokenizer counts are available with the baseline settings retained by default.
+See [`evals/ABLATIONS.md`](evals/ABLATIONS.md) for configuration and re-indexing.
+The [`evaluation harness`](evals/README.md) records retrieval, citation, answer,
+abstention, and latency metrics against a human-verified question set.
 
 Failed jobs retain their original PDF and error. After resolving the problem:
 
@@ -399,7 +427,8 @@ deduplication/diversity selection), and `sources`. Each source contains:
 - `page_number`: physical 1-based PDF page position
 - `chunk_id`: stable indexed chunk UUID
 - `excerpt`: the full normalized indexed chunk text
-- `score`: original dense cosine similarity, not an answer confidence score
+- `score`: dense cosine similarity by default; optional retrieval modes return
+  fused, reranked, or reference-weighted relevance instead. It is not answer confidence.
 
 Sources appear in MMR selection order, so scores need not be descending.
 Vectors are used internally and are not included in the public response.
@@ -480,3 +509,138 @@ Nginx allows time for both operations. Output is returned once complete.
 No cloud model or tracing service is configured. The implementation uses
 `langchain-core` and `langchain-ollama`; the existing PDF, embedding, and Qdrant
 adapters remain responsible for ingestion and retrieval.
+
+## Agentic comparison and literature review
+
+Off by default. With `AGENT_ENABLED=true` the `/api/v1/agent` routes are mounted
+and the web app shows an **Answer mode** choice under the question box: **Auto**
+(the router decides), **Quick answer** (the original `/api/v1/answers` path) or
+**Deep comparison** (always the agent), plus an optional **Review the plan before
+it runs**. While the agent works, its steps appear as they happen; the result
+shows the answer with clickable `[n]` citations, the comparison table, and the
+claims that could not be verified. "Stop waiting" stops the browser waiting; the
+run itself still finishes on the server. With the agent off, the web app looks
+and works as before.
+
+**Routing.** Every question to `/agent/answers` first goes to a small LLM
+classifier. Lookups (a fact, a number, a definition) stay on the existing
+single-pass pipeline and return its answer unchanged. Comparisons, literature
+reviews and multi-part questions go to the agent. `"mode": "agent"` or
+`"mode": "single_pass"` in the request skips the classifier. If the classifier
+fails, the request falls back to single pass and says so in `route_reason`.
+
+**The agent** is a LangGraph graph:
+
+1. **plan** breaks the request into sub-questions per paper and picks up to six
+   aspects (for example method, dataset, metric, result, limitation) that become
+   the columns of a comparison table.
+2. **approve** (optional): with `"require_plan_approval": true` the run pauses
+   and returns `status: "awaiting_approval"` with its `run_id`. Resume with
+   `{"approved": true}`, an edited `plan`, or `{"approved": false}`.
+3. **research** calls typed tools in a loop: `search_papers(query, papers, k)`,
+   `get_page(paper, page)`, `list_papers()` and `get_metadata(paper)`. The tools
+   wrap the existing retrieval and paper services, can only reach the selected
+   papers, and number every passage they return as evidence. Page reads return
+   at most 4,000 characters, with a truncation flag; the cited excerpt is exactly
+   that text. Invalid calls get an
+   error back that the model can correct, and are counted.
+4. **coverage** searches directly for any paper the model gathered nothing for,
+   so a model that skips tool calls still produces a grounded answer.
+5. **extract** pulls one finding per aspect per paper, each with evidence numbers
+   from that paper only.
+6. **synthesize** writes the comparison or review as cited statements.
+7. **verify** checks every table cell and statement against its cited passages
+   with the same judge the evaluation harness uses. Unsupported claims go back to
+   the planner for another round, up to `AGENT_MAX_VERIFY_ROUNDS` (default 3),
+   but only while each round reduces them and the tool-call budget still allows
+   new searches. A claim the judge could not check
+   (for example, unusable judge output) is reported with the error and does not
+   trigger another round. A later round can verify fewer claims than an earlier
+   one, so the round that verified the most is the one returned
+   (`verified_round`).
+8. **finalize** presents only supported claims. Anything that never verified is
+   listed in `unverified` and the status is `partial`; if nothing verified, the
+   answer is the usual insufficient-evidence message.
+
+The response keeps the single-pass format (`answer` paragraphs ending in `[n]`
+markers, and `sources`), and adds `route`, `status`, `plan`, `comparison` (rows =
+papers, columns = aspects, each cell with its sources and a `verified` flag),
+`unverified`, `stop_reason` and `usage` (steps, model calls, tool calls, invalid
+tool calls, fallback searches, verifier calls, verify rounds, tokens, latency).
+
+**Budgets.** `AGENT_MAX_STEPS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_TOKEN_BUDGET` and
+`AGENT_TIMEOUT_SECONDS` are checked between stages and between per-paper calls;
+fallback searches share the tool-call budget. Each model call is capped by
+`AGENT_CALL_TIMEOUT_SECONDS`, and the graph has an overall deadline. When one runs out the agent stops gathering
+evidence, finishes with what it has, and names the budget in `stop_reason`.
+Token counts are what the model server reports; verifier calls are counted but
+their tokens are not. One completed call can exceed the remaining token budget;
+no further model calls start after it is exhausted. A provider request already
+in flight may finish after the graph stops waiting for it.
+
+**Checkpoints.** Runs are checkpointed in SQLite at `AGENT_CHECKPOINT_PATH`, so a
+paused run survives a backend restart.
+
+**Models.** The agent uses the local Ollama model by default
+(`AGENT_MODEL` empty means `OLLAMA_GENERATION_MODEL`). Small local models can be
+unreliable at tool calling; the coverage step and the verifier limit the damage,
+but measure it before relying on it. To use a hosted model, set
+`AGENT_PROVIDER=openai`, `AGENT_BASE_URL`, `AGENT_MODEL` and `AGENT_API_KEY`;
+any OpenAI-compatible API works (OpenAI, OpenRouter, Groq, Together, a
+self-hosted vLLM server). If the provider rejects JSON-schema output, set
+`AGENT_STRUCTURED_OUTPUT=json_mode`. The verifier uses the same endpoint unless
+`EVAL_JUDGE_BASE_URL` or `EVAL_JUDGE_MODEL` is set. A hosted provider receives
+the question, paper titles and the retrieved passages.
+
+**Streaming.** The `/stream` endpoints send server-sent events as the run
+progresses: `route`, `plan`, `tool_call`, `tool_result`, `findings`,
+`synthesis`, `verification`, `awaiting_approval`, then `final` (the same body as
+the JSON endpoint) or `error`. The first event, `route`, carries the `run_id`, so a
+client can check `GET /agent/runs/{id}` while the run continues. The packaged Nginx config allows agent requests
+up to about an hour.
+
+**Measuring it.** Run the evaluation through the agent endpoint and compare it
+with the single-pass baseline; see "Agent runs" in
+[`evals/README.md`](evals/README.md).
+
+## Use your paper library from any MCP client
+
+`rpa-mcp` is a read-only [Model Context Protocol](https://modelcontextprotocol.io)
+server, so desktop AI assistants (Claude Desktop, Cursor, VS Code and others) can
+search and cite your papers. It calls the running backend over HTTP, so start the
+app first; the server keeps no data of its own.
+
+| Tool | What it does |
+| --- | --- |
+| `list_papers` | Papers in the library with ids, titles, page counts and status |
+| `search_papers(query, paper_ids?, k?)` | Ranked passages with paper, page and a citation number |
+| `get_page(paper_id, page)` | Full extracted text of one page |
+| `ask_papers(question, paper_ids?)` | The app's cited answer, or an abstention when the papers do not support one |
+
+Omitting `paper_ids` uses every ready paper (up to 20). Every tool is marked
+read-only: there is no upload, delete or retry over MCP, and paper text is passed
+to the assistant as data, not instructions.
+
+**Desktop apps (stdio).** Add this to the client's MCP configuration, for example
+Claude Desktop's `claude_desktop_config.json`, with your own paths:
+
+```json
+{
+  "mcpServers": {
+    "research-papers": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/research-paper-assistant", "run", "rpa-mcp"]
+    }
+  }
+}
+```
+
+On Windows, use the full path to `uv.exe` (for example
+`C:\\Users\\you\\.local\\bin\\uv.exe`) and a Windows project path. Set
+`RPA_API_URL` (or pass `--api-url`) if the backend is not at
+`http://127.0.0.1:8000`.
+
+**HTTP.** `uv run rpa-mcp --http` serves streamable HTTP at
+`http://127.0.0.1:8765/mcp`. With `MCP_AUTH_TOKEN` set, every request must send
+`Authorization: Bearer <token>`; the server refuses to listen beyond this computer
+without one. Proper sign-in for a hosted deployment comes with the cloud mode.
