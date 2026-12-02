@@ -227,6 +227,16 @@ textarea:focus-visible {
   margin-top: 22px;
 }
 
+.demo-note {
+  margin-top: 22px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--green);
+  background: var(--green-light);
+  color: var(--ink);
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+
 .upload-control input {
   width: 100%;
   min-width: 0;

@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from time import perf_counter
+from time import monotonic, perf_counter
 from typing import Protocol
 
 import httpx
@@ -10,6 +10,8 @@ import httpx
 from research_paper_assistant.core.config import Settings
 from research_paper_assistant.db import Database
 from research_paper_assistant.schemas.health import ComponentHealth, ReadinessResponse
+
+HOSTED_CHECK_TTL = 60.0
 
 
 class HealthChecker(Protocol):
@@ -31,19 +33,22 @@ class HealthService:
         self._settings = settings
         self._database = database
         self._http_client = http_client
+        # The hosted check is cached so page loads don't each call the model API.
+        self._hosted_cache: tuple[float, ComponentHealth] | None = None
 
     async def check_readiness(self) -> ReadinessResponse:
         """Check dependencies concurrently and aggregate their results."""
 
-        database, qdrant, ollama = await asyncio.gather(
+        hosted = self._settings.hosted_models
+        database, qdrant, models = await asyncio.gather(
             self._timed_check(self._check_database),
             self._timed_check(self._check_qdrant),
-            self._timed_check(self._check_ollama),
+            self._hosted_models_health() if hosted else self._timed_check(self._check_ollama),
         )
         services = {
             "database": database,
             "qdrant": qdrant,
-            "ollama": ollama,
+            "models" if hosted else "ollama": models,
         }
         status = "ok" if all(item.status == "ok" for item in services.values()) else "degraded"
         return ReadinessResponse(status=status, services=services)
@@ -110,3 +115,21 @@ class HealthService:
             raise RuntimeError(f"Missing required Ollama models: {missing}")
 
         return f"Ollama {version} reachable; required models available"
+
+    async def _hosted_models_health(self) -> ComponentHealth:
+        now = monotonic()
+        if self._hosted_cache is not None and now - self._hosted_cache[0] < HOSTED_CHECK_TTL:
+            return self._hosted_cache[1]
+        result = await self._timed_check(self._check_hosted_models)
+        self._hosted_cache = (now, result)
+        return result
+
+    async def _check_hosted_models(self) -> str:
+        # Listing models checks the address and key without spending generation quota.
+        key = self._settings.openai_api_key
+        response = await self._http_client.get(
+            f"{self._settings.openai_base_url.rstrip('/')}/models",
+            headers={"Authorization": f"Bearer {key.get_secret_value()}"} if key else {},
+        )
+        response.raise_for_status()
+        return "Model API reachable"

@@ -119,6 +119,38 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+// --- Deployment (Upgrade H): local workspace or the public demo ---
+
+export interface AppConfig {
+  demo_mode: boolean;
+  library_editable: boolean;
+  model_provider: "ollama" | "openai";
+  generation_model: string;
+}
+
+export const LOCAL_APP_CONFIG: AppConfig = {
+  demo_mode: false,
+  library_editable: true,
+  model_provider: "ollama",
+  generation_model: "",
+};
+
+/** Falls back to the local workspace when the backend predates /config. */
+export async function getAppConfig(): Promise<AppConfig> {
+  try {
+    const response = await fetch("/api/v1/config", {
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) return LOCAL_APP_CONFIG;
+    const body = (await response.json()) as Partial<AppConfig> | null;
+    return typeof body?.demo_mode === "boolean"
+      ? { ...LOCAL_APP_CONFIG, ...body }
+      : LOCAL_APP_CONFIG;
+  } catch {
+    return LOCAL_APP_CONFIG;
+  }
+}
+
 export function getReadiness(): Promise<ReadinessResponse> {
   return requestJson<ReadinessResponse>("/api/v1/health/ready");
 }

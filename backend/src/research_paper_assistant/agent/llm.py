@@ -188,7 +188,8 @@ def build_agent_models(
             api_key=settings.agent_api_key or SecretStr("not-set"),
             temperature=settings.agent_temperature,
             timeout=settings.agent_call_timeout_seconds,
-            max_retries=1,
+            # The client waits and retries on 429, which free tiers send often.
+            max_retries=3,
             http_async_client=httpx.AsyncClient(transport=transport) if transport else None,
         )
     else:

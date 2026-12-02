@@ -124,6 +124,16 @@ jobs:
       - name: Build frontend image
         run: docker build --tag research-paper-assistant-frontend:ci frontend
 
+      - name: Check the production Compose file and Caddyfile (Upgrade H)
+        run: |
+          sed 's/=<[^>]*>/=ci-placeholder/; s/^SITE_ADDRESS=.*/SITE_ADDRESS=ci.example.org/' \
+            deploy/env.prod.example > .env.prod
+          docker compose -f compose.prod.yaml --env-file .env.prod --profile rerank config --quiet
+          docker run --rm -e SITE_ADDRESS=ci.example.org \
+            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine \
+            caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile > /dev/null
+          rm .env.prod
+
       - name: Check hybrid retrieval against live Qdrant
         run: |
           docker compose up --detach qdrant
