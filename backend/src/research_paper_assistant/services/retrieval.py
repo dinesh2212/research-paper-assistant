@@ -1,8 +1,16 @@
-"""Paper-filtered dense retrieval with deterministic diversity selection."""
+"""Paper-filtered retrieval with deterministic diversity selection.
+
+The default options reproduce the original dense pipeline. Upgrade D adds, behind
+settings: hybrid dense+BM25 search, cross-encoder reranking and references
+down-weighting, each applied before MMR so it can be measured on its own.
+"""
 
 import asyncio
 import math
+from collections.abc import Sequence
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
+from typing import Literal, Protocol
 from uuid import UUID, uuid5
 
 from research_paper_assistant.models import Paper
@@ -18,6 +26,68 @@ from research_paper_assistant.services.papers import PaperService, PaperStateErr
 QUERY_INSTRUCTION = (
     "Given a research question, retrieve passages from scientific papers that answer it."
 )
+
+
+class Reranker(Protocol):
+    async def score(self, query: str, texts: Sequence[str]) -> list[float]: ...
+
+
+@dataclass(frozen=True)
+class RetrievalOptions:
+    mode: Literal["dense", "hybrid"] = "dense"
+    candidates: int = 20
+    reranker: Reranker | None = None
+    rerank_candidates: int = 20
+    references_weight: float = 1.0
+
+    @property
+    def rescores(self) -> bool:
+        """False for the original pipeline, which uses raw cosine scores directly."""
+
+        return self.mode != "dense" or self.reranker is not None or self.references_weight != 1
+
+
+def min_max(scores: Sequence[float]) -> list[float]:
+    """Scale scores to [0, 1]; equal scores all become 1."""
+
+    low, high = min(scores), max(scores)
+    if high == low:
+        return [1.0 for _ in scores]
+    return [(score - low) / (high - low) for score in scores]
+
+
+async def rescore(
+    question: str, candidates: list[ScoredChunk], options: RetrievalOptions
+) -> list[ScoredChunk]:
+    """Replace scores with fused, reranked or weighted relevance before MMR.
+
+    Hybrid RRF scores are min-max scaled to [0, 1] so MMR's relevance-vs-similarity
+    trade-off keeps its meaning. With a reranker, only the top candidates are
+    rescored and kept.
+    """
+
+    if not candidates:
+        return []
+    ranked = sorted(candidates, key=lambda item: (-item.score, str(item.id)))
+    if options.reranker is not None:
+        ranked = ranked[: options.rerank_candidates]
+        scores = await options.reranker.score(question, [item.payload.text for item in ranked])
+    else:
+        scores = [item.score for item in ranked]
+        if options.mode == "hybrid":
+            scores = min_max(scores)
+    if len(scores) != len(ranked) or any(not math.isfinite(score) for score in scores):
+        raise IndexingError("The reranker returned invalid relevance scores")
+    return [
+        item.model_copy(
+            update={
+                "score": score - (1 - options.references_weight) * abs(score)
+                if item.payload.is_references
+                else score
+            }
+        )
+        for item, score in zip(ranked, scores, strict=True)
+    ]
 
 
 def select_diverse(
@@ -65,11 +135,13 @@ class RetrievalService:
         embedder: OllamaEmbedder,
         vectors: QdrantStore,
         timeout_seconds: float = 30,
+        options: RetrievalOptions | None = None,
     ) -> None:
         self.papers = papers
         self.embedder = embedder
         self.vectors = vectors
         self.timeout_seconds = timeout_seconds
+        self.options = options or RetrievalOptions()
 
     async def _ready_papers(self, ids: list[UUID]) -> dict[UUID, Paper]:
         papers: dict[UUID, Paper] = {}
@@ -97,8 +169,10 @@ class RetrievalService:
                     embeddings[0],
                     request.paper_ids,
                     self.embedder.model,
-                    limit=20,
+                    limit=self.options.candidates,
                     score_threshold=request.score_threshold,
+                    text=request.question,
+                    mode=self.options.mode,
                 )
                 seen_ids: set[UUID] = set()
                 for candidate in candidates:
@@ -119,12 +193,20 @@ class RetrievalService:
                     ):
                         raise IndexingError("The selected paper index contains invalid source data")
                     seen_ids.add(candidate.id)
+                # In hybrid mode Qdrant applies the threshold to the dense prefetch.
                 eligible = [
                     item
                     for item in candidates
-                    if request.score_threshold is None or item.score >= request.score_threshold
+                    if request.score_threshold is None
+                    or self.options.mode == "hybrid"
+                    or item.score >= request.score_threshold
                 ]
-                selected = select_diverse(eligible, request.limit)
+                ranked = (
+                    await rescore(request.question, eligible, self.options)
+                    if self.options.rescores
+                    else eligible
+                )
+                selected = select_diverse(ranked, request.limit)
             except IndexingError as exc:
                 raise IndexingError(
                     "Retrieval unavailable. Check Ollama, Qdrant, and the selected paper indexes."
@@ -142,6 +224,7 @@ class RetrievalService:
                         chunk_id=item.id,
                         excerpt=item.payload.text,
                         score=item.score,
+                        section=item.payload.section,
                     )
                     for index, item in enumerate(selected)
                 ],
