@@ -230,3 +230,74 @@ async def test_library_is_sorted_newest_first(client: httpx.AsyncClient) -> None
         second.json()["id"],
         first.json()["id"],
     ]
+
+
+async def test_page_text_endpoint_returns_one_ready_page(
+    client: httpx.AsyncClient, database: Database
+) -> None:
+    document = pymupdf.open()  # type: ignore[no-untyped-call]
+    try:
+        document.new_page().insert_text((72, 72), "First page evidence")
+        document.new_page()
+        document.new_page().insert_text((72, 72), "Third page evidence")
+        pdf = bytes(document.tobytes())  # type: ignore[no-untyped-call]
+    finally:
+        document.close()  # type: ignore[no-untyped-call]
+    paper_id = (await upload_pdf(client, pdf, "three.pdf")).json()["id"]
+
+    pending = await client.get(f"/api/v1/papers/{paper_id}/pages/1")
+    assert pending.status_code == 409
+
+    async with database.session() as session:
+        paper = await session.get(Paper, paper_id)
+        assert paper is not None
+        paper.status = "ready"
+        paper.page_count = 3
+        await session.commit()
+
+    third = await client.get(f"/api/v1/papers/{paper_id}/pages/3")
+    assert third.status_code == 200
+    assert third.json()["text"].startswith("Third page evidence")
+    assert third.json()["page_count"] == 3
+    blank = await client.get(f"/api/v1/papers/{paper_id}/pages/2")
+    assert blank.status_code == 200 and blank.json()["text"] == ""
+    assert (await client.get(f"/api/v1/papers/{paper_id}/pages/4")).status_code == 404
+    assert (await client.get(f"/api/v1/papers/{uuid4()}/pages/1")).status_code == 404
+
+
+async def test_page_read_finishes_before_concurrent_deletion(
+    client: httpx.AsyncClient, database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    import threading
+
+    from research_paper_assistant.api.routes import papers as routes
+    from research_paper_assistant.services.extraction import extract_pages
+
+    paper_id = (await upload_pdf(client, make_pdf(), "read-delete.pdf")).json()["id"]
+    async with database.session() as session:
+        paper = await session.get(Paper, paper_id)
+        assert paper is not None
+        paper.status = "ready"
+        await session.commit()
+    extracting = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    original = extract_pages
+
+    def delayed(path: Path) -> Any:
+        loop.call_soon_threadsafe(extracting.set)
+        assert release.wait(timeout=5)
+        return original(path)
+
+    monkeypatch.setattr(routes, "extract_pages", delayed)
+    read = asyncio.create_task(client.get(f"/api/v1/papers/{paper_id}/pages/1"))
+    await asyncio.wait_for(extracting.wait(), timeout=2)
+    delete = asyncio.create_task(client.delete(f"/api/v1/papers/{paper_id}"))
+    try:
+        await asyncio.sleep(0.02)
+        assert not delete.done()
+    finally:
+        release.set()
+    assert (await read).status_code == 200
+    assert (await delete).status_code == 204

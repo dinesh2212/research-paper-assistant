@@ -1,11 +1,16 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
+import AgentRunView from "./AgentRun";
+import { useAgentRun } from "./useAgentRun";
 import {
+  getAgentConfig,
   getPaper,
   getPapers,
   answerQuestion,
   uploadPaper,
   type PaperSummary,
+  type AgentConfig,
+  type AgentMode,
   type AnswerResponse,
 } from "./api";
 
@@ -35,6 +40,24 @@ export default function PaperWorkspace({
   const [notice, setNotice] = useState("");
   const [result, setResult] = useState<AnswerResponse | null>(null);
   const [failures, setFailures] = useState<Record<string, string>>({});
+  const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
+  const [mode, setMode] = useState<AgentMode>("auto");
+  const [reviewPlan, setReviewPlan] = useState(false);
+
+  // The agent controls appear only when the backend has the agent switched on.
+  useEffect(() => {
+    if (!available) return;
+    let current = true;
+    void getAgentConfig().then((config) => {
+      if (current) setAgentConfig(config);
+    });
+    return () => {
+      current = false;
+    };
+  }, [available]);
+
+  const agentSettled = useCallback(() => setSearching(false), []);
+  const agent = useAgentRun(agentSettled);
 
   // Poll only while ingestion is active; cleanup prevents stale responses
   // from replacing a newer library after uploads or a workspace refresh.
@@ -106,6 +129,19 @@ export default function PaperWorkspace({
     setSearching(true);
     setSearchError("");
     setResult(null);
+    agent.clear();
+    if (agentConfig && mode !== "single_pass") {
+      agent.start({
+        question: question.trim(),
+        paperIds: selected,
+        titles: selected.map(
+          (id) => papers.find((paper) => paper.id === id)?.title ?? id,
+        ),
+        mode,
+        reviewPlan,
+      });
+      return;
+    }
     try {
       setResult(await answerQuestion(question.trim(), selected));
     } catch (error) {
@@ -232,6 +268,42 @@ export default function PaperWorkspace({
             required
             onChange={(event) => setQuestion(event.target.value)}
           />
+          {agentConfig && (
+            <fieldset className="agent-options" disabled={searching}>
+              <legend>Answer mode</legend>
+              {(
+                [
+                  ["auto", "Auto", "The assistant decides"],
+                  ["single_pass", "Quick answer", "One retrieval step"],
+                  [
+                    "agent",
+                    "Deep comparison",
+                    "Plans, searches each paper, verifies claims",
+                  ],
+                ] as const
+              ).map(([value, label, hint]) => (
+                <label key={value}>
+                  <input
+                    type="radio"
+                    name="answer-mode"
+                    value={value}
+                    checked={mode === value}
+                    onChange={() => setMode(value)}
+                  />
+                  <span>{label}</span> <small>{hint}</small>
+                </label>
+              ))}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={reviewPlan}
+                  disabled={mode === "single_pass"}
+                  onChange={(event) => setReviewPlan(event.target.checked)}
+                />
+                <span>Review the plan before it runs</span>
+              </label>
+            </fieldset>
+          )}
           <div className="query-actions">
             <button
               type="submit"
@@ -252,7 +324,7 @@ export default function PaperWorkspace({
             </span>
           </div>
         </form>
-        {searching && (
+        {searching && !agent.state.request && (
           <p role="status">
             Reading relevant passages and preparing an answer…
           </p>
@@ -262,6 +334,11 @@ export default function PaperWorkspace({
             {searchError}
           </p>
         )}
+        <AgentRunView
+          state={agent.state}
+          onDecide={agent.decide}
+          onStop={agent.stop}
+        />
         {result && (
           <section className="search-results" aria-label="Answer and sources">
             <h3>Answer to “{result.question}”</h3>

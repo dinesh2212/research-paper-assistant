@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      reranker_smoke:
+        description: Download and smoke-test the optional CPU reranker model
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -96,5 +101,46 @@ jobs:
       - name: Build backend image
         run: docker build --file backend/Dockerfile --tag research-paper-assistant-backend:ci .
 
+      - name: Smoke test backend image as its application user
+        run: |
+          docker run --rm -i --network none --entrypoint python research-paper-assistant-backend:ci - <<'PY'
+          import asyncio
+          import sys
+
+          from research_paper_assistant.db import Database
+          from research_paper_assistant.main import app
+
+          async def check():
+              database = Database("sqlite+aiosqlite:///:memory:")
+              try:
+                  await database.initialize()
+              finally:
+                  await database.close()
+
+          asyncio.run(check())
+          print(f"{app.title}: imports and async database passed on Python {sys.version}")
+          PY
+
       - name: Build frontend image
         run: docker build --tag research-paper-assistant-frontend:ci frontend
+
+      - name: Check hybrid retrieval against live Qdrant
+        run: |
+          docker compose up --detach qdrant
+          docker run --rm -i --network host --entrypoint python research-paper-assistant-backend:ci - < scripts/smoke_hybrid_retrieval.py
+
+      - name: Start optional reranker
+        if: github.event_name == 'workflow_dispatch' && inputs.reranker_smoke
+        run: docker compose --profile rerank up --detach reranker
+
+      - name: Check optional reranker model
+        if: github.event_name == 'workflow_dispatch' && inputs.reranker_smoke
+        run: docker run --rm -i --network host --entrypoint python research-paper-assistant-backend:ci - < scripts/smoke_reranker.py
+
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose --profile rerank logs --tail 100
+
+      - name: Stop test services
+        if: always()
+        run: docker compose --profile rerank down
