@@ -53,6 +53,80 @@ def normalize_text(text: str) -> str:
     return "\n\n".join(" ".join(part.split()) for part in paragraphs if part.strip())
 
 
+def _block_text(block: dict[str, Any]) -> str:
+    return "\n".join(
+        "".join(str(span.get("text", "")) for span in line.get("spans", []))
+        for line in block.get("lines", [])
+    )
+
+
+def ordered_text_blocks(page: Any) -> list[dict[str, Any]]:
+    """Return a page's text blocks in reading order, column by column.
+
+    PyMuPDF's ``sort=True`` text mode lays a page out line by line across its full
+    width, which interleaves the lines of two-column papers. Blocks are a column's
+    paragraphs, so ordering whole blocks keeps each column intact: on a two-column
+    page, blocks spanning both columns (title, wide figures, footers) split the page
+    into bands, and each band is read left column first, then right. Other pages
+    are read top to bottom.
+    """
+
+    data: dict[str, Any] = page.get_text("dict")
+    blocks = [
+        block
+        for block in data.get("blocks", [])
+        if block.get("type") == 0 and _block_text(block).strip()
+    ]
+    rect = page.rect
+    middle = rect.x0 + rect.width / 2
+    gutter = rect.width * 0.02
+    left: list[dict[str, Any]] = []
+    right: list[dict[str, Any]] = []
+    spanning: list[dict[str, Any]] = []
+    for block in blocks:
+        x0, _, x1, _ = block["bbox"]
+        if x1 <= middle + gutter:
+            left.append(block)
+        elif x0 >= middle - gutter:
+            right.append(block)
+        else:
+            spanning.append(block)
+
+    def top(block: dict[str, Any]) -> tuple[float, float]:
+        return (round(float(block["bbox"][1]), 1), float(block["bbox"][0]))
+
+    def size(group: list[dict[str, Any]]) -> int:
+        return sum(len(_block_text(block)) for block in group)
+
+    total = size(blocks) or 1
+    two_column = (
+        len(left) >= 2
+        and len(right) >= 2
+        and size(left) >= 0.15 * total
+        and size(right) >= 0.15 * total
+    )
+    if not two_column:
+        return sorted(blocks, key=top)
+
+    ordered: list[dict[str, Any]] = []
+    left.sort(key=top)
+    right.sort(key=top)
+    for divider in sorted(spanning, key=top):
+        limit = float(divider["bbox"][1])
+        ordered.extend(block for block in left if float(block["bbox"][1]) < limit)
+        ordered.extend(block for block in right if float(block["bbox"][1]) < limit)
+        left = [block for block in left if float(block["bbox"][1]) >= limit]
+        right = [block for block in right if float(block["bbox"][1]) >= limit]
+        ordered.append(divider)
+    return ordered + left + right
+
+
+def page_text(page: Any) -> str:
+    """Extract one page's text in reading order (see ``ordered_text_blocks``)."""
+
+    return "\n".join(_block_text(block) for block in ordered_text_blocks(page))
+
+
 def extract_pages(path: Path) -> list[PageText]:
     """Read physical PDF pages (1-based), skipping blank/image-only pages.
 
@@ -67,7 +141,7 @@ def extract_pages(path: Path) -> list[PageText]:
                 raise ExtractionError("Password-protected PDFs are not supported")
             for index in range(document.page_count):
                 page = document.load_page(index)
-                text = normalize_text(str(page.get_text("text", sort=True)))
+                text = normalize_text(page_text(page))
                 if any(character.isalnum() for character in text):
                     pages.append(PageText(page_number=index + 1, text=text))
     except ExtractionError:

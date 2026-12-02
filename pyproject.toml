@@ -17,6 +17,7 @@ dependencies = [
     "langchain-openai>=1,<2",
     "langgraph>=1,<2",
     "langgraph-checkpoint-sqlite>=3,<4",
+    "mcp>=1.20,<2",
     "pydantic-settings>=2.10.1",
     "pymupdf>=1.28.2",
     "python-multipart>=0.0.32",
@@ -24,6 +25,9 @@ dependencies = [
     "tokenizers>=0.21",
     "uvicorn[standard]>=0.35.0",
 ]
+
+[project.scripts]
+rpa-mcp = "research_paper_assistant.mcp_server.server:main"
 
 [dependency-groups]
 dev = [

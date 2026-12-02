@@ -28,3 +28,13 @@ class PaperDetail(PaperSummary):
 
     error_message: str | None
     updated_at: datetime
+
+
+class PageTextResponse(BaseModel):
+    """The extracted text of one PDF page (empty when the page has no extractable text)."""
+
+    paper_id: UUID
+    paper_title: str
+    page_number: int
+    page_count: int
+    text: str
