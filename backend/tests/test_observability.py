@@ -670,3 +670,68 @@ async def test_masked_traces_redact_callback_errors() -> None:
         assert MASKED in serialized
     finally:
         tracer.shutdown()
+
+
+async def test_resumed_run_preserves_trace_and_counts_only_new_work(
+    store: RequestStore, tmp_path: Path
+) -> None:
+    import aiosqlite
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+    from research_paper_assistant.agent.schemas import PlanDecision
+
+    path = tmp_path / "resume-checkpoints.db"
+    pricing = Pricing(1.0, 2.0)
+    first_tracer = RecordingTracer()
+    service, _ = make_service(standard_models())
+    service.observability = Observability(store, first_tracer, pricing)
+    async with aiosqlite.connect(path) as connection:
+        saver = AsyncSqliteSaver(connection)
+        await saver.setup()
+        service.graph.checkpointer = saver
+        paused = await service.run(
+            REQUEST.model_copy(
+                update={
+                    "mode": "agent",
+                    "require_plan_approval": True,
+                }
+            )
+        )
+    assert paused.status == "awaiting_approval" and paused.run_id is not None
+    first_tracer.shutdown()
+
+    second_tracer = RecordingTracer()
+    restarted, _ = make_service(standard_models())
+    restarted.observability = Observability(store, second_tracer, pricing)
+    try:
+        async with aiosqlite.connect(path) as connection:
+            restarted.graph.checkpointer = AsyncSqliteSaver(connection)
+            final = await restarted.resume_run(paused.run_id, PlanDecision(approved=True))
+            snapshot = await restarted.graph.aget_state(restarted._config(str(paused.run_id)))
+        assert final.status == "completed"
+        assert final.request_id != paused.request_id
+        assert final.trace_id == paused.trace_id
+        assert final.trace_id is not None
+        assert any(s.name == "agent_resume" for s in second_tracer.spans(final.trace_id))
+        records = await store.recent_records()
+        assert len(records) == 2
+        for key in (
+            "llm_calls",
+            "input_tokens",
+            "output_tokens",
+            "judge_input_tokens",
+            "judge_output_tokens",
+        ):
+            assert sum(getattr(record, key) for record in records) == snapshot.values["usage"][key]
+        combined = snapshot.values["usage"]
+        expected = pricing.cost(
+            combined["input_tokens"] + combined["judge_input_tokens"],
+            combined["output_tokens"] + combined["judge_output_tokens"],
+        ).actual_usd
+        assert sum(record.actual_cost_usd for record in records) == pytest.approx(
+            expected, abs=1e-6
+        )
+        final_record = next(r for r in records if r.id == final.request_id)
+        assert final.usage.input_tokens == final_record.input_tokens
+        assert final.cost is not None and final.cost.actual_usd == final_record.actual_cost_usd
+    finally:
+        second_tracer.shutdown()

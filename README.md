@@ -624,6 +624,9 @@ under each answer.
 local Ollama). Set `ESTIMATE_LABEL`, `ESTIMATE_INPUT_PER_MTOK` and
 `ESTIMATE_OUTPUT_PER_MTOK` to also show what the same tokens would cost on a
 hosted model (`cost.estimated_usd`). Agent costs include the verifier's tokens.
+Approval pauses and resumptions keep the same trace, but each response and
+metrics row counts only the work done in that HTTP request. Checkpoint counters
+remain cumulative, so resuming a plan does not charge earlier work twice.
 Tokens are what the model server reports; a call that reports none counts as 0.
 
 **Feedback.** Under each answer the web app offers 👍 / 👎 with an optional

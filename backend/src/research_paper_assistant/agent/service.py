@@ -266,6 +266,7 @@ class AgentService:
             trace_id=values.get("trace_id"),
             metadata={"run_id": key, "approved": decision.approved},
         )
+        context.prior_usage = dict(values.get("usage") or {})
         set_current_trace(context.trace)
         command: Command[Any] = Command(
             resume=decision.model_dump(mode="json"),
@@ -344,7 +345,14 @@ class AgentService:
     async def _finished(self, context: RequestContext, response: AgentResponse) -> AgentResponse:
         """Store and trace a final response, and add its request id, trace and cost."""
 
-        usage = response.usage
+        # Checkpoints accumulate the whole run; a resumed HTTP request must not
+        # charge the planner/router work already recorded by its approval pause.
+        counters = {
+            name: max(0, value - context.prior_usage.get(name, 0))
+            for name, value in response.usage.model_dump(exclude={"latency_seconds"}).items()
+        }
+        usage = response.usage.model_copy(update=counters)
+        response = response.model_copy(update={"usage": usage})
         claims: list[dict[str, Any]] = []
         if not response.insufficient_evidence and response.status not in (
             "awaiting_approval",

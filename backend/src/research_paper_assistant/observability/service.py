@@ -79,6 +79,7 @@ class RequestContext:
     trace: RequestTrace
     started: float = field(default_factory=time.perf_counter)
     stages: dict[str, float] = field(default_factory=dict)
+    prior_usage: dict[str, int] = field(default_factory=dict)
 
     @property
     def trace_id(self) -> str | None:
