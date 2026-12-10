@@ -118,6 +118,12 @@ Every 5 minutes the server fetches the branch. When there is a new commit and ev
 GitHub check on it has passed, it checks that commit out and runs `deploy.sh`. GitHub
 never needs SSH access to the server.
 
+Successful deployments record their commit in `data/.deployed-commit`. A failed build
+or health check leaves this marker unchanged, so the next timer tick retries the same
+commit. The check gate requires both backend versions, Frontend and Docker images;
+update the required names in `auto-deploy.sh` if those CI jobs are renamed. An
+incomplete check response prevents deployment.
+
 ## What the live test showed (2 Dec 2026)
 
 The production setup was run in Docker on a Windows PC (x86, not yet ARM) against

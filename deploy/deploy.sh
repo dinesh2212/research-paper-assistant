@@ -18,6 +18,11 @@ echo "Waiting for the site to answer..."
 site="$(grep -E '^SITE_ADDRESS=' .env.prod | tail -1 | cut -d= -f2-)"
 for _ in $(seq 1 30); do
   if curl -fsS --max-time 5 "https://$site/api/v1/health/live" >/dev/null 2>&1; then
+    # HEAD moves before the build. Record success separately so the timer retries
+    # this same commit if a build or health check fails.
+    mkdir -p data
+    git rev-parse HEAD > data/.deployed-commit.tmp
+    mv data/.deployed-commit.tmp data/.deployed-commit
     echo "Live: https://$site"
     exit 0
   fi

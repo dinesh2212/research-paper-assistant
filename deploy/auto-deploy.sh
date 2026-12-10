@@ -7,13 +7,13 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-branch="$(grep -E '^DEPLOY_BRANCH=' .env.prod | tail -1 | cut -d= -f2-)"
+branch="$(grep -E '^DEPLOY_BRANCH=' .env.prod | tail -1 | cut -d= -f2- || true)"
 branch="${branch:-main}"
 repo="$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')"
 
 git fetch --quiet origin "$branch"
 target="$(git rev-parse "origin/$branch")"
-current="$(git rev-parse HEAD)"
+current="$(cat data/.deployed-commit 2>/dev/null || true)"
 if [[ "$target" == "$current" ]]; then
   exit 0
 fi
@@ -23,9 +23,16 @@ checks="$(curl -fsS --max-time 20 -H 'Accept: application/vnd.github+json' \
   "https://api.github.com/repos/$repo/commits/$target/check-runs?per_page=100")"
 verdict="$(printf '%s' "$checks" | python3 -c '
 import json, sys
-runs = json.load(sys.stdin).get("check_runs", [])
+payload = json.load(sys.stdin)
+runs = payload.get("check_runs", [])
+# Fail closed if the response is truncated or our CI jobs have not all appeared.
+required = {"Backend (Python 3.12)", "Backend (Python 3.14)", "Frontend", "Docker images"}
 if not runs:
     print("none")
+elif payload.get("total_count", len(runs)) != len(runs):
+    print("incomplete")
+elif not required.issubset(r["name"] for r in runs):
+    print("pending")
 elif any(r["status"] != "completed" for r in runs):
     print("pending")
 elif all(r["conclusion"] in ("success", "skipped", "neutral") for r in runs):
