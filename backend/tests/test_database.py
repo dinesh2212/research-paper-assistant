@@ -28,4 +28,4 @@ async def test_database_initializes_file_and_responds(tmp_path: Path) -> None:
         await database.close()
 
     assert database_path.exists()
-    assert table_names == {"papers", "ingestion_jobs"}
+    assert table_names == {"papers", "ingestion_jobs", "request_records", "feedback"}

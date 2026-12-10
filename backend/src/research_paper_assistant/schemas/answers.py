@@ -2,6 +2,7 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from research_paper_assistant.schemas.observability import AnswerUsage, CostSummary
 from research_paper_assistant.schemas.retrieval import RetrievalResponse
 
 
@@ -22,3 +23,9 @@ class AnswerDraft(BaseModel):
 class AnswerResponse(RetrievalResponse):
     answer: str
     insufficient_evidence: bool
+    usage: AnswerUsage = Field(default_factory=AnswerUsage)
+    # Set by the API: the id feedback refers to, the Langfuse trace and its cost.
+    request_id: str | None = None
+    trace_id: str | None = None
+    trace_url: str | None = None
+    cost: CostSummary | None = None

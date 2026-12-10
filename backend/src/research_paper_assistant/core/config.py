@@ -80,6 +80,29 @@ class Settings(BaseSettings):
     agent_call_timeout_seconds: float = Field(default=180, gt=0, le=600)
     agent_checkpoint_path: Path = Path("./data/agent_checkpoints.db")
 
+    # Observability (Upgrade G). Tracing is off until both Langfuse keys are set;
+    # request metrics and feedback are always stored in the local database.
+    langfuse_public_key: str = ""
+    langfuse_secret_key: SecretStr | None = Field(default=None, repr=False)
+    langfuse_base_url: str = "https://cloud.langfuse.com"
+    langfuse_project_id: str = ""
+    # Replace questions, prompts, excerpts and answers with "[masked]" in traces.
+    langfuse_mask_content: bool = False
+    langfuse_flush_interval_seconds: float = Field(default=5.0, gt=0, le=300)
+    # Actual price of the models you run, USD per million tokens (0 for local Ollama).
+    cost_input_per_mtok: float = Field(default=0.0, ge=0)
+    cost_output_per_mtok: float = Field(default=0.0, ge=0)
+    # Optional hosted-model prices for an "if this ran on <label>" estimate.
+    estimate_label: str = ""
+    estimate_input_per_mtok: float | None = Field(default=None, ge=0)
+    estimate_output_per_mtok: float | None = Field(default=None, ge=0)
+    log_format: Literal["text", "json"] = "text"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    @property
+    def tracing_enabled(self) -> bool:
+        return bool(self.langfuse_public_key and self.langfuse_secret_key)
+
     @property
     def agent_resolved_model(self) -> str:
         return self.agent_model or self.ollama_generation_model
@@ -89,6 +112,16 @@ class Settings(BaseSettings):
         incomplete = not self.agent_base_url or not self.agent_model
         if self.agent_enabled and self.agent_provider == "openai" and incomplete:
             raise ValueError("AGENT_PROVIDER=openai requires AGENT_BASE_URL and AGENT_MODEL")
+        return self
+
+    @model_validator(mode="after")
+    def validate_observability_options(self) -> Self:
+        if bool(self.langfuse_public_key) != bool(self.langfuse_secret_key):
+            raise ValueError("Set both LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY, or neither")
+        if (self.estimate_input_per_mtok is None) != (self.estimate_output_per_mtok is None):
+            raise ValueError(
+                "Set both ESTIMATE_INPUT_PER_MTOK and ESTIMATE_OUTPUT_PER_MTOK, or neither"
+            )
         return self
 
     @model_validator(mode="after")

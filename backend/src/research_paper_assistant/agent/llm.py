@@ -14,11 +14,13 @@ from typing import Any, Protocol
 import httpx
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
+from langchain_core.runnables.config import var_child_runnable_config
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from research_paper_assistant.core.config import Settings
+from research_paper_assistant.observability.tracing import current_trace
 
 
 class AgentModelError(RuntimeError):
@@ -115,12 +117,19 @@ class LangChainModels:
         self._lock: asyncio.Lock | None = asyncio.Lock() if serialize_calls else None
 
     async def _invoke(self, runnable: Any, messages: Sequence[BaseMessage]) -> Any:
+        # Inside the agent graph, calls inherit the graph's callbacks (and so nest in
+        # its trace). Outside it (the router), attach the request's trace directly.
+        config: dict[str, Any] | None = None
+        if var_child_runnable_config.get() is None:
+            callbacks = current_trace().callbacks()
+            if callbacks:
+                config = {"callbacks": callbacks}
         try:
             async with asyncio.timeout(self.call_timeout_seconds):
                 if self._lock is None:
-                    return await runnable.ainvoke(list(messages))
+                    return await runnable.ainvoke(list(messages), config)
                 async with self._lock:
-                    return await runnable.ainvoke(list(messages))
+                    return await runnable.ainvoke(list(messages), config)
         except TimeoutError as exc:
             raise AgentModelError("The agent model timed out") from exc
         except AgentModelError:

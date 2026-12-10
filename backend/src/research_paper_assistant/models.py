@@ -1,8 +1,8 @@
-"""Relational models for papers and ingestion jobs."""
+"""Relational models for papers, ingestion jobs, request records and feedback."""
 
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -56,4 +56,64 @@ class IngestionJob(Base):
         DateTime(timezone=True),
         default=utc_now,
         onupdate=utc_now,
+    )
+
+
+class RequestRecord(Base):
+    """One answered (or failed) question: timings, tokens, cost and an answer snapshot.
+
+    The snapshot (question, answer, claims, cited pages) lets feedback name the
+    exact claim it is about and lets the export script draft evaluation questions.
+    """
+
+    __tablename__ = "request_records"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, index=True
+    )
+    endpoint: Mapped[str] = mapped_column(String(16))
+    route: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    run_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    status: Mapped[str] = mapped_column(String(32))
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    question: Mapped[str] = mapped_column(Text)
+    paper_ids: Mapped[str] = mapped_column(Text, default="[]")
+    answer: Mapped[str] = mapped_column(Text, default="")
+    claims: Mapped[str] = mapped_column(Text, default="[]")
+    sources: Mapped[str] = mapped_column(Text, default="[]")
+    latency_seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    stage_seconds: Mapped[str] = mapped_column(Text, default="{}")
+    llm_calls: Mapped[int] = mapped_column(Integer, default=0)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    judge_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    judge_output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    tool_calls: Mapped[int] = mapped_column(Integer, default=0)
+    judge_calls: Mapped[int] = mapped_column(Integer, default=0)
+    actual_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    estimated_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class FeedbackEntry(Base):
+    """A user's rating of a whole answer, one statement, or one comparison cell."""
+
+    __tablename__ = "feedback"
+    __table_args__ = (UniqueConstraint("request_id", "target", "target_key"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    request_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("request_records.id", ondelete="CASCADE"), index=True
+    )
+    target: Mapped[str] = mapped_column(String(16))
+    # "" for the whole answer, the statement index, or "<paper id>|<column>".
+    target_key: Mapped[str] = mapped_column(String(600), default="")
+    claim_text: Mapped[str] = mapped_column(Text, default="")
+    rating: Mapped[int] = mapped_column(Integer)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sent_to_langfuse: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
     )
