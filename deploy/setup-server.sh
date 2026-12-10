@@ -42,7 +42,8 @@ if ! command -v docker >/dev/null; then
 fi
 
 echo "== Swap (builds and the reranker need headroom on a 4 GB server)"
-if ! swapon --show | grep -q /swapfile; then
+swap_state="$(swapon --show)"
+if ! grep -q /swapfile <<< "$swap_state"; then
   sudo fallocate -l 2G /swapfile
   sudo chmod 600 /swapfile
   sudo mkswap /swapfile
