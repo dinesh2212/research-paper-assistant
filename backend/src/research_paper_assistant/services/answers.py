@@ -4,12 +4,15 @@ import asyncio
 import json
 import re
 import time
-from typing import Any
+from typing import Any, Literal
 
 import httpx
+from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import Runnable
 from langchain_ollama import ChatOllama
+from langchain_openai import ChatOpenAI
+from pydantic import SecretStr
 
 from research_paper_assistant.core.config import Settings
 from research_paper_assistant.observability.tracing import RequestTrace
@@ -40,24 +43,46 @@ class GenerationError(Exception):
 def build_answer_chain(
     settings: Settings, transport: httpx.AsyncBaseTransport | None = None
 ) -> Runnable[Any, Any]:
-    prompt = ChatPromptTemplate.from_messages(
-        [("system", SYSTEM_PROMPT), ("human", "Question: {question}\n\nSources (JSON): {sources}")]
-    )
-    model = ChatOllama(
-        model=settings.ollama_generation_model,
-        base_url=settings.ollama_url,
-        temperature=0,
-        reasoning=False,
-        num_ctx=settings.generation_context_tokens,
-        num_predict=2048,
-        client_kwargs={"timeout": settings.generation_timeout_seconds},
-        async_client_kwargs={"transport": transport} if transport is not None else {},
-    )
     schema = AnswerDraft.model_json_schema()
     # Ollama's grammar compiler rejects large bounded string repetitions.
     # Enforce the 4,000-character limit in AnswerDraft validation instead.
     schema["$defs"]["CitedStatement"]["properties"]["text"].pop("maxLength")
-    return prompt | model.with_structured_output(schema, method="json_schema")
+    model: BaseChatModel
+    system = SYSTEM_PROMPT
+    method: Literal["json_schema", "json_mode"] = "json_schema"
+    if settings.hosted_models:
+        model = ChatOpenAI(
+            model=settings.openai_generation_model,
+            base_url=settings.openai_base_url,
+            api_key=settings.openai_api_key or SecretStr("not-set"),
+            temperature=0,
+            max_completion_tokens=2048,
+            timeout=settings.generation_timeout_seconds,
+            # The client waits and retries on 429, which free tiers send often.
+            max_retries=3,
+            http_async_client=httpx.AsyncClient(transport=transport) if transport else None,
+        )
+        method = settings.openai_structured_output
+        if method == "json_mode":
+            # A JSON-mode API sees only the prompt, so spell the schema out.
+            system += "\n\nReply with one JSON object matching this JSON schema:\n" + json.dumps(
+                schema, ensure_ascii=False
+            ).replace("{", "{{").replace("}", "}}")
+    else:
+        model = ChatOllama(
+            model=settings.ollama_generation_model,
+            base_url=settings.ollama_url,
+            temperature=0,
+            reasoning=False,
+            num_ctx=settings.generation_context_tokens,
+            num_predict=2048,
+            client_kwargs={"timeout": settings.generation_timeout_seconds},
+            async_client_kwargs={"transport": transport} if transport is not None else {},
+        )
+    prompt = ChatPromptTemplate.from_messages(
+        [("system", system), ("human", "Question: {question}\n\nSources (JSON): {sources}")]
+    )
+    return prompt | model.with_structured_output(schema, method=method)
 
 
 class AnswerService:
@@ -66,12 +91,13 @@ class AnswerService:
         retrieval: RetrievalService,
         chain: Runnable[Any, Any],
         timeout_seconds: float = 120,
+        max_concurrency: int = 1,
     ) -> None:
         self.retrieval = retrieval
         self.chain = chain
         self.timeout_seconds = timeout_seconds
-        # Bound concurrent generation work on the local model.
-        self._generation_lock = asyncio.Lock()
+        # A local model serves one answer at a time well; a hosted API can take more.
+        self._generation_lock = asyncio.Semaphore(max_concurrency)
 
     async def answer(
         self, request: RetrievalRequest, trace: RequestTrace | None = None
@@ -157,7 +183,8 @@ class AnswerService:
                 raise GenerationError("Answer generation timed out; try again.") from exc
             except Exception as exc:
                 raise GenerationError(
-                    "Unable to generate a valid cited answer. Check Ollama and try again."
+                    "Unable to generate a valid cited answer. Check the model service "
+                    "and try again."
                 ) from exc
         finished = time.perf_counter()
         tally = usage_callback.tally

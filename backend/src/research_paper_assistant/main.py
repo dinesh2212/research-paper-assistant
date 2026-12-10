@@ -15,6 +15,7 @@ from research_paper_assistant.agent.llm import build_agent_models
 from research_paper_assistant.agent.service import AgentService
 from research_paper_assistant.agent.tools import PaperTools
 from research_paper_assistant.agent.verify import JudgeVerifier, judge_config_for_agent
+from research_paper_assistant.api.rate_limit import build_rate_limiter
 from research_paper_assistant.api.router import api_router
 from research_paper_assistant.api.routes.agent import router as agent_router
 from research_paper_assistant.api.routes.retrieval import router as retrieval_router
@@ -27,7 +28,12 @@ from research_paper_assistant.observability.store import RequestStore
 from research_paper_assistant.observability.tracing import LangfuseTracer, Tracer
 from research_paper_assistant.services.answers import AnswerService, build_answer_chain
 from research_paper_assistant.services.health import HealthChecker, HealthService
-from research_paper_assistant.services.indexing import OllamaEmbedder, QdrantStore
+from research_paper_assistant.services.indexing import (
+    Embedder,
+    OllamaEmbedder,
+    OpenAIEmbedder,
+    QdrantStore,
+)
 from research_paper_assistant.services.ingestion import IngestionWorker
 from research_paper_assistant.services.papers import PaperService
 from research_paper_assistant.services.reranking import TeiReranker
@@ -95,12 +101,7 @@ def create_app(
             ingestion_worker = IngestionWorker(
                 database,
                 runtime_paper_service,
-                OllamaEmbedder(
-                    indexing_client,
-                    app_settings.ollama_url,
-                    app_settings.ollama_embedding_model,
-                    app_settings.embedding_dimensions,
-                ),
+                build_embedder(app_settings, indexing_client),
                 vectors,
                 app_settings,
             )
@@ -127,6 +128,9 @@ def create_app(
                 application.state.retrieval_service,
                 build_answer_chain(app_settings),
                 app_settings.generation_timeout_seconds,
+                max_concurrency=app_settings.openai_max_concurrency
+                if app_settings.hosted_models
+                else 1,
             )
             if agent_service is None and app_settings.agent_enabled:
                 # Imported here so the optional checkpointer loads only when enabled.
@@ -201,6 +205,7 @@ def create_app(
         lifespan=lifespan,
     )
     application.state.settings = app_settings
+    application.state.rate_limiter = build_rate_limiter(app_settings)
     if health_checker is not None:
         application.state.health_checker = health_checker
     if paper_service is not None:
@@ -236,6 +241,27 @@ def create_app(
         }
 
     return application
+
+
+def build_embedder(settings: Settings, client: httpx.AsyncClient) -> Embedder:
+    """The configured embedding source: local Ollama or an OpenAI-compatible API."""
+
+    if settings.hosted_models:
+        key = settings.openai_api_key
+        return OpenAIEmbedder(
+            client,
+            settings.openai_base_url,
+            settings.openai_embedding_model,
+            settings.embedding_dimensions,
+            api_key=key.get_secret_value() if key else None,
+            send_dimensions=settings.openai_send_dimensions,
+        )
+    return OllamaEmbedder(
+        client,
+        settings.ollama_url,
+        settings.ollama_embedding_model,
+        settings.embedding_dimensions,
+    )
 
 
 def build_tracer(settings: Settings) -> Tracer:

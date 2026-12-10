@@ -170,7 +170,7 @@ async def test_model_connection_failure_is_reported(evidence: RetrievalResponse)
         raise ConnectionError("Ollama is offline")
 
     service.chain = RunnableLambda(unavailable)
-    with pytest.raises(GenerationError, match="Check Ollama"):
+    with pytest.raises(GenerationError, match="Check the model service"):
         await service.answer(request_for(evidence))
     assert not service._generation_lock.locked()
 

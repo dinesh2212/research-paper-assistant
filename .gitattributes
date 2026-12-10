@@ -1,1 +1,5 @@
 *.pdf binary
+# Shell scripts and server config run on Linux; keep LF even when edited on Windows.
+*.sh text eol=lf
+deploy/Caddyfile text eol=lf
+deploy/env.prod.example text eol=lf

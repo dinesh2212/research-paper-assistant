@@ -1,0 +1,117 @@
+# Public demo on one server (Upgrade H). See docs/DEPLOY_AWS.md.
+#
+#   docker compose -f compose.prod.yaml --env-file .env.prod up -d --build
+#
+# Caddy serves HTTPS on ports 80 and 443 and forwards to the web app's Nginx,
+# which forwards /api to the backend. Everything else listens on 127.0.0.1 only.
+name: research-paper-assistant
+
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.2
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__HOST: 127.0.0.1
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+
+  # Optional cross-encoder reranker. It needs about 2-3 GB of memory, so try it
+  # only after the rest is running: `--profile rerank` and RERANKER_ENABLED=true.
+  reranker:
+    image: ${RERANKER_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-arm64-1.9}
+    profiles: ["rerank"]
+    network_mode: host
+    restart: unless-stopped
+    mem_limit: 3g
+    command:
+      - --model-id
+      - ${RERANKER_MODEL:-BAAI/bge-reranker-v2-m3}
+      - --hostname
+      - 127.0.0.1
+      - --port
+      - "8081"
+    volumes:
+      - reranker_models:/data
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    depends_on:
+      qdrant:
+        condition: service_started
+    # Model, demo and limit settings; start from deploy/env.prod.example.
+    env_file: .env.prod
+    environment:
+      APP_ENV: production
+      APP_HOST: 127.0.0.1
+      APP_PORT: 8000
+      API_PREFIX: /api/v1
+      DATABASE_URL: sqlite+aiosqlite:///./data/research_paper_assistant.db
+      PAPER_STORAGE_PATH: ./data/papers
+      QDRANT_URL: http://127.0.0.1:6333
+      RERANKER_URL: http://127.0.0.1:8081
+      HF_HOME: /app/data/hf-cache
+      CORS_ORIGINS: "[]"
+      # Caddy and Nginx each add one X-Forwarded-For entry.
+      FORWARDED_HOPS: 2
+      LOG_FORMAT: json
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/live', timeout=2)
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:5173/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  caddy:
+    image: caddy:2-alpine
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      frontend:
+        condition: service_healthy
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS in .env.prod, e.g. my-demo.duckdns.org}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  qdrant_storage:
+    name: research-paper-qdrant-storage
+  reranker_models:
+    name: research-paper-reranker-models
+  caddy_data:
+    name: research-paper-caddy-data
+  caddy_config:
+    name: research-paper-caddy-config

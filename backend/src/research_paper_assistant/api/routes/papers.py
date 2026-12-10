@@ -6,7 +6,7 @@ from uuid import UUID
 from anyio import to_thread
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 
-from research_paper_assistant.api.dependencies import get_paper_service
+from research_paper_assistant.api.dependencies import get_paper_service, require_library_admin
 from research_paper_assistant.schemas.papers import PageTextResponse, PaperDetail, PaperSummary
 from research_paper_assistant.services.extraction import ExtractionError, extract_pages
 from research_paper_assistant.services.papers import (
@@ -20,6 +20,7 @@ from research_paper_assistant.services.papers import (
 )
 
 router = APIRouter(prefix="/papers", tags=["papers"])
+AdminOnly = [Depends(require_library_admin)]
 
 
 @router.get("", response_model=list[PaperSummary])
@@ -32,7 +33,9 @@ async def list_papers(
     return [PaperSummary.model_validate(paper) for paper in papers]
 
 
-@router.post("", response_model=PaperDetail, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "", response_model=PaperDetail, status_code=status.HTTP_201_CREATED, dependencies=AdminOnly
+)
 async def upload_paper(
     file: Annotated[UploadFile, File(description="Text-based research paper PDF")],
     paper_service: Annotated[PaperService, Depends(get_paper_service)],
@@ -51,7 +54,12 @@ async def upload_paper(
     return PaperDetail.model_validate(paper)
 
 
-@router.post("/{paper_id}/retry", response_model=PaperDetail, status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{paper_id}/retry",
+    response_model=PaperDetail,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=AdminOnly,
+)
 async def retry_ingestion(
     paper_id: UUID,
     paper_service: Annotated[PaperService, Depends(get_paper_service)],
@@ -120,7 +128,7 @@ async def get_page_text(
         )
 
 
-@router.delete("/{paper_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{paper_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=AdminOnly)
 async def delete_paper(
     paper_id: UUID,
     paper_service: Annotated[PaperService, Depends(get_paper_service)],
