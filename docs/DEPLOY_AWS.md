@@ -179,10 +179,13 @@ To see why answers fail: `docker compose -f compose.prod.yaml --env-file .env.pr
 
 
 ```bash
-git pull && bash deploy/deploy.sh                                   # update by hand
+bash deploy/auto-deploy.sh                                        # update after CI passes
 docker compose -f compose.prod.yaml --env-file .env.prod logs -f backend
 docker compose -f compose.prod.yaml --env-file .env.prod down       # stop (keeps data)
 ```
 
 Stopping the EC2 instance stops its compute use of the credits; its disk and any
 Elastic IP still use a little.
+
+The updater works from the detached checkout used by automatic deployments. To
+apply `.env.prod` changes at the current commit, run `bash deploy/deploy.sh` directly.

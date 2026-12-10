@@ -35,6 +35,8 @@ elif not required.issubset(r["name"] for r in runs):
     print("pending")
 elif any(r["status"] != "completed" for r in runs):
     print("pending")
+elif any(r["conclusion"] != "success" for r in runs if r["name"] in required):
+    print("red")
 elif all(r["conclusion"] in ("success", "skipped", "neutral") for r in runs):
     print("green")
 else:

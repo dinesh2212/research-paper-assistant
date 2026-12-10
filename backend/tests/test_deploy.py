@@ -82,7 +82,9 @@ def test_timer_retries_failed_build_even_when_head_already_matches(deploy_repo: 
     assert (deploy_repo / "docker.log").read_text() == before
 
 
-@pytest.mark.parametrize("problem", ["empty", "pending", "failed", "missing", "truncated"])
+@pytest.mark.parametrize(
+    "problem", ["empty", "pending", "failed", "skipped", "neutral", "missing", "truncated"]
+)
 def test_timer_waits_for_all_complete_green_checks(deploy_repo: Path, problem: str) -> None:
     path = deploy_repo / "checks.json"
     checks = json.loads(path.read_text())
@@ -92,6 +94,8 @@ def test_timer_waits_for_all_complete_green_checks(deploy_repo: Path, problem: s
         checks["check_runs"][0]["status"] = "in_progress"
     elif problem == "failed":
         checks["check_runs"][0]["conclusion"] = "failure"
+    elif problem in {"skipped", "neutral"}:
+        checks["check_runs"][0]["conclusion"] = problem
     elif problem == "missing":
         checks["check_runs"].pop()
         checks["total_count"] -= 1
