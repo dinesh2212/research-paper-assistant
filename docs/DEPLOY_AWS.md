@@ -18,12 +18,19 @@ flowchart LR
 
 ## What it costs
 
-Nothing, on the AWS **Free plan**: new accounts get Free Tier credits, and the Free plan
-never charges a card. The server's usage is taken from those credits. The account closes
-on its own after 6 months or when the credits run out, whichever comes first, unless
-you upgrade it to a paid plan. Gemini's free tier and DuckDNS are also free.
+For an eligible new AWS account on the **Free plan**, server usage consumes credits
+without charges until six months or credit exhaustion, whichever comes first. The
+account then closes unless upgraded. Paid plans can charge beyond credits; some
+account changes automatically upgrade a Free plan. Confirm the selected plan and
+resource eligibility before launching. See [AWS's account-plan documentation](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html).
 
 Only people who have never had an AWS account can use the Free plan.
+
+Use a Gemini project on its free tier with the configured model available. Check
+[Gemini's current pricing](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite)
+and project quotas before deployment. The zero prices in the template apply only
+when those requests are free; set the cost settings to your model's prices for a
+paid project. These settings record costs and do not impose a provider spending cap.
 
 ## What you need
 
@@ -124,10 +131,10 @@ commit. The check gate requires both backend versions, Frontend and Docker image
 update the required names in `auto-deploy.sh` if those CI jobs are renamed. An
 incomplete check response prevents deployment.
 
-## What the live test showed (2 Dec 2026)
+## Handover live-test results (2 Dec 2026)
 
-The production setup was run in Docker on a Windows PC (x86, not yet ARM) against
-Gemini's free tier:
+The supplied Upgrade H handover reports a Docker test on a Windows PC (x86, not yet
+ARM) against Gemini's free tier:
 
 - Embeddings with `gemini-embedding-001` at 768 dimensions work. The free tier often
   answers 429 while papers are indexed; the backend waits and retries, so loading the
