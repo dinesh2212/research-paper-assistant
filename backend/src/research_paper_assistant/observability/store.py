@@ -5,9 +5,10 @@ from datetime import datetime
 from uuid import uuid4
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.sqlite import insert
 
 from research_paper_assistant.db import Database
-from research_paper_assistant.models import FeedbackEntry, RequestRecord
+from research_paper_assistant.models import FeedbackEntry, RequestRecord, utc_now
 
 
 class RequestStore:
@@ -59,28 +60,33 @@ class RequestStore:
         rating: int,
         comment: str | None,
     ) -> FeedbackEntry:
+        now = utc_now()
+        initial = insert(FeedbackEntry).values(
+            id=str(uuid4()),
+            request_id=request_id,
+            target=target,
+            target_key=target_key,
+            claim_text=claim_text,
+            rating=rating,
+            comment=comment,
+            sent_to_langfuse=False,
+            created_at=now,
+            updated_at=now,
+        )
+        statement = initial.on_conflict_do_update(
+            index_elements=["request_id", "target", "target_key"],
+            set_={
+                "claim_text": claim_text,
+                "rating": rating,
+                "comment": comment,
+                "sent_to_langfuse": False,
+                "updated_at": now,
+            },
+        ).returning(FeedbackEntry)
         async with self.database.session() as session:
-            entry = await session.scalar(
-                select(FeedbackEntry).where(
-                    FeedbackEntry.request_id == request_id,
-                    FeedbackEntry.target == target,
-                    FeedbackEntry.target_key == target_key,
-                )
-            )
-            if entry is None:
-                entry = FeedbackEntry(
-                    id=str(uuid4()),
-                    request_id=request_id,
-                    target=target,
-                    target_key=target_key,
-                )
-                session.add(entry)
-            entry.claim_text = claim_text
-            entry.rating = rating
-            entry.comment = comment
-            entry.sent_to_langfuse = False
+            entry = await session.scalar(statement)
+            assert entry is not None
             await session.commit()
-            await session.refresh(entry)
             return entry
 
     async def mark_sent(self, feedback_id: str) -> None:

@@ -603,3 +603,26 @@ async def test_feedback_exports_as_draft_eval_questions(store: RequestStore) -> 
     assert unlabelled.reference_answer.startswith("TO LABEL")
     assert [g.pages for g in unlabelled.gold] == [[3, 4]]
     assert paper_key("Kelly Paper (v2).PDF") == "kelly-paper-v2"
+
+
+async def test_concurrent_feedback_replacements_keep_one_target(store: RequestStore) -> None:
+    import asyncio
+
+    obs = Observability(store)
+    context = obs.begin("answers", "Concurrent question", [], trace_name="answer")
+    await obs.finish(context, Outcome(status="completed", answer="A supported statement."))
+    entries = await asyncio.gather(
+        *[
+            store.upsert_feedback(
+                request_id=context.request_id,
+                target="answer",
+                target_key="",
+                claim_text="",
+                rating=1 if i % 2 else -1,
+                comment=str(i),
+            )
+            for i in range(12)
+        ]
+    )
+    assert len({entry.id for entry in entries}) == 1
+    assert sum((await store.feedback_counts([context.request_id]))[context.request_id]) == 1
