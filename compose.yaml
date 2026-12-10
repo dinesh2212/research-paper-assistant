@@ -14,7 +14,7 @@ services:
   # Optional cross-encoder reranker (Upgrade D). Start it with
   # `docker compose --profile rerank up` and set RERANKER_ENABLED=true.
   reranker:
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10
     profiles: ["rerank"]
     network_mode: host
     restart: unless-stopped
