@@ -626,3 +626,47 @@ async def test_concurrent_feedback_replacements_keep_one_target(store: RequestSt
     )
     assert len({entry.id for entry in entries}) == 1
     assert sum((await store.feedback_counts([context.request_id]))[context.request_id]) == 1
+
+
+def test_content_mask_covers_feedback_score_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    tracer = RecordingTracer(mask_content=True)
+    sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(tracer.client, "create_score", lambda **kwargs: sent.append(kwargs))
+    try:
+        assert LangfuseTracer.score(
+            tracer,
+            trace_id="a" * 32,
+            score_id="b" * 32,
+            name="claim_feedback",
+            value=1,
+            comment="private answer and reviewer note",
+            metadata={"target_key": "private column", "tokens": 12},
+        )
+        assert sent[0]["comment"] == MASKED
+        assert sent[0]["metadata"] == {"target_key": MASKED, "tokens": 12}
+        assert sent[0]["trace_id"] == "a" * 32
+    finally:
+        tracer.shutdown()
+
+
+async def test_masked_traces_redact_callback_errors() -> None:
+    tracer = RecordingTracer(mask_content=True)
+    trace = tracer.start("answer", uuid4().hex)
+
+    def fail(_: Any) -> Any:
+        raise ValueError("confidential question in provider error")
+
+    try:
+        with pytest.raises(ValueError):
+            await RunnableLambda(fail).ainvoke(
+                "private input", config={"callbacks": trace.callbacks()}
+            )
+        trace.end(error="confidential question in request error")
+        assert trace.trace_id is not None
+        serialized = str(
+            [(dict(s.attributes or {}), s.events) for s in tracer.spans(trace.trace_id)]
+        )
+        assert "confidential" not in serialized and "private input" not in serialized
+        assert MASKED in serialized
+    finally:
+        tracer.shutdown()

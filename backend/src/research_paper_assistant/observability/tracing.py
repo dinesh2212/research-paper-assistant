@@ -6,14 +6,18 @@ tasks where an implicit current span would be lost or mixed between requests.
 With no Langfuse keys configured every call here is a cheap no-op.
 """
 
+import json
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from langchain_core.callbacks import BaseCallbackHandler
+
+if TYPE_CHECKING:
+    from langfuse.types import MaskOtelSpansParams, MaskOtelSpansResult
 
 logger = logging.getLogger(__name__)
 
@@ -168,6 +172,40 @@ def mask_text(*, data: Any, **_: Any) -> Any:
     return MASKED
 
 
+def mask_exported_spans(*, params: "MaskOtelSpansParams") -> "MaskOtelSpansResult":
+    """Redact error text too; the SDK's content mask does not cover status messages."""
+
+    from langfuse.types import MaskOtelSpansResult, OtelSpanPatch
+
+    patches = {}
+    for identifier, span in params.spans.items():
+        updates = {}
+        for key, value in span.attributes.items():
+            if key.endswith("status_message") or key in (
+                "exception.message",
+                "exception.stacktrace",
+            ):
+                updates[key] = MASKED
+            elif key.endswith((".input", ".output")) or ".metadata." in key:
+                try:
+                    data = json.loads(value) if isinstance(value, str) else value
+                except (TypeError, ValueError):
+                    data = value
+                updates[key] = json.dumps(mask_text(data=data))
+            elif key.startswith(
+                (
+                    "gen_ai.prompt.",
+                    "gen_ai.completion.",
+                    "gen_ai.input.messages",
+                    "gen_ai.output.messages",
+                )
+            ):
+                updates[key] = MASKED
+        if updates:
+            patches[identifier] = OtelSpanPatch(set_attributes=updates)
+    return MaskOtelSpansResult(span_patches=patches)
+
+
 class LangfuseTracer(Tracer):
     """Send traces and feedback scores to Langfuse (Cloud or self-hosted)."""
 
@@ -192,6 +230,7 @@ class LangfuseTracer(Tracer):
         self.public_key = public_key
         self.base_url = base_url.rstrip("/")
         self.project_id = project_id
+        self.mask_content = mask_content
         self.client = Langfuse(
             public_key=public_key,
             secret_key=secret_key,
@@ -200,6 +239,7 @@ class LangfuseTracer(Tracer):
             release=release,
             flush_interval=flush_interval,
             mask=mask_text if mask_content else None,
+            mask_otel_spans=mask_exported_spans if mask_content else None,
             span_exporter=span_exporter,
         )
 
@@ -260,8 +300,8 @@ class LangfuseTracer(Tracer):
                 trace_id=trace_id,
                 score_id=score_id,
                 data_type="BOOLEAN",
-                comment=comment,
-                metadata=metadata,
+                comment=MASKED if self.mask_content and comment is not None else comment,
+                metadata=mask_text(data=metadata) if self.mask_content else metadata,
             )
             return True
         except Exception:
