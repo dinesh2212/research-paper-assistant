@@ -55,7 +55,7 @@ export function describeEvent(
       return `Extracted findings for ${String(Object.keys(event.data.findings).length)} papers`;
     case "synthesis":
       return event.data.insufficient_evidence
-        ? "The evidence was not enough to answer"
+        ? "Draft answer: the model judged the evidence insufficient; checking findings"
         : `Wrote ${String(event.data.statements.length)} statements`;
     case "verification":
       return `Checked claims (round ${String(event.data.round)}): ${String(event.data.supported)} of ${String(event.data.claims)} verified${event.data.replan ? ", searching again for the rest" : ""}`;

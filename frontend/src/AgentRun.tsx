@@ -113,8 +113,17 @@ function ResultView({ result }: { result: AgentResult }) {
           </div>
         ))
       )}
+      {result.status === "insufficient_evidence" && result.stop_reason && (
+        <p className="agent-note">Stopped early: {result.stop_reason}.</p>
+      )}
       {result.status === "partial" &&
-        (result.unverified.length > 0 ? (
+        (result.insufficient_evidence ? (
+          <p className="agent-note">
+            Nothing could be verified before the run stopped. Any unchecked
+            findings are listed under “Not verified”. Try fewer papers, or raise
+            the agent’s limits (AGENT_TOKEN_BUDGET, AGENT_TIMEOUT_SECONDS).
+          </p>
+        ) : result.unverified.length > 0 ? (
           <p className="agent-note">
             Some claims could not be verified against the cited passages; they
             are left out of the answer and listed below.
