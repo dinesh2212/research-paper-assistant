@@ -5,6 +5,8 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from research_paper_assistant.agent.llm import AgentModelError
+from research_paper_assistant.agent.service import AgentService
 from research_paper_assistant.api.rate_limit import (
     DAY,
     HOUR,
@@ -55,6 +57,17 @@ def test_refused_requests_are_not_counted() -> None:
     with pytest.raises(RateLimited):
         limiter.spend("a", 5)
     limiter.spend("a", 2)  # the refused 5 did not use any allowance
+
+
+def test_refund_gives_back_the_latest_spend() -> None:
+    limiter = RateLimiter(per_hour=10, per_day=12, clock=Clock())
+    limiter.spend("a", 1)
+    limiter.spend("a", 10 - 1)
+    limiter.refund("a", 9)
+    limiter.spend("a", 9)  # allowed again for the visitor and the site
+    limiter.refund("b", 9)  # unknown visitors are ignored
+    with pytest.raises(RateLimited):
+        limiter.spend("a", 1)
 
 
 def test_retry_after_waits_for_enough_old_requests_to_expire() -> None:
@@ -171,3 +184,33 @@ async def test_limits_are_off_by_default(client: httpx.AsyncClient) -> None:
     assert isinstance(transport, httpx.ASGITransport)
     app: Any = transport.app
     assert app.state.rate_limiter is None
+
+
+async def test_agent_runs_that_fail_on_the_model_do_not_use_up_the_limit(
+    limited_settings: Settings, paper_service: PaperService
+) -> None:
+    settings = Settings(
+        **{
+            **limited_settings.model_dump(),
+            "agent_enabled": True,
+            "rate_limit_per_hour": 10,
+            "rate_limit_agent_cost": 10,
+        }
+    )
+    agent = AsyncMock(spec=AgentService)
+    agent.run.side_effect = AgentModelError("The agent model request failed: Error code: 429")
+    app = create_app(
+        settings=settings,
+        health_checker=StubHealthChecker(),
+        paper_service=paper_service,
+        agent_service=agent,
+    )
+    body = {"question": "Compare", "paper_ids": ["00000000-0000-0000-0000-000000000001"]}
+    visitor = {"X-Forwarded-For": "203.0.113.9"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        first = await client.post("/api/v1/agent/answers", json=body, headers=visitor)
+        second = await client.post("/api/v1/agent/answers", json=body, headers=visitor)
+    assert first.status_code == 503 and second.status_code == 503  # not 429
+    assert agent.run.await_count == 2

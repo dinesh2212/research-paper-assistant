@@ -94,6 +94,18 @@ class RateLimiter:
         while len(self._visitors) > self.max_visitors:
             self._visitors.popitem(last=False)
 
+    def refund(self, visitor: str, cost: int) -> None:
+        """Give back the visitor's latest spend of ``cost``, e.g. when the model failed."""
+
+        record = self._visitors.get(visitor)
+        if record is None:
+            return
+        for index in range(len(record.spent) - 1, -1, -1):
+            if record.spent[index][1] == cost:
+                del record.spent[index]
+                self._day_used = max(0, self._day_used - cost)
+                return
+
 
 def client_address(request: Request, forwarded_hops: int) -> str:
     """The visitor's address: the entry ``forwarded_hops`` from the right of X-Forwarded-For."""
@@ -114,15 +126,20 @@ def build_rate_limiter(settings: Settings) -> RateLimiter | None:
     return RateLimiter(settings.rate_limit_per_hour, settings.rate_limit_per_day)
 
 
-def charge(request: Request, units: int) -> None:
-    """Spend ``units`` for the requesting visitor, or answer 429 with Retry-After."""
+def charge(request: Request, units: int) -> Callable[[], None]:
+    """Spend ``units`` for the requesting visitor, or answer 429 with Retry-After.
+
+    Returns a function that gives the units back, for requests that fail on our side.
+    """
 
     limiter = cast(RateLimiter | None, getattr(request.app.state, "rate_limiter", None))
     if limiter is None:
-        return
+        return lambda: None
     settings = cast(Settings, request.app.state.settings)
+    visitor = client_address(request, settings.forwarded_hops)
     try:
-        limiter.spend(client_address(request, settings.forwarded_hops), units)
+        limiter.spend(visitor, units)
+        return lambda: limiter.refund(visitor, units)
     except RateLimited as exc:
         raise HTTPException(
             status_code=429,

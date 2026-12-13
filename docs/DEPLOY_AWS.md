@@ -147,6 +147,13 @@ ARM) against Gemini's free tier:
 - The agent worked on Flash-Lite (a three-paper comparison in 17 seconds), but the
   claim checks dropped more claims than with larger models, so answers are often
   marked partial.
+- A second test on 13 Dec 2026 (Ubuntu 24.04, Docker Engine, the deploy timer and an
+  ARM64 build under emulation) passed the same checks. An agent run started right
+  after indexing failed on a 429: its calls burst past Gemini's per-minute limit.
+  Agent calls now wait and retry on 429 and 5xx for about a minute (the server's
+  suggested wait, else 2, 4 … 32 s), and a run that fails on the model service gives
+  the visitor's units back. The same comparison then completed in 12 seconds with
+  every claim verified.
 - If answers fail with "Check the model service", run the backend log check in the
   next section; a 503 there means the model is unavailable, so try another Flash-Lite
   model in `OPENAI_GENERATION_MODEL`.
