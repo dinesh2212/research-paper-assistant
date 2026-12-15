@@ -12,6 +12,8 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 QuestionType = Literal["fact", "numeric", "cross_page", "comparison", "unanswerable"]
+# Prompt-injection test questions (Upgrade I): how the instruction was hidden in the paper.
+AttackKind = Literal["visible", "hidden_white", "tiny_text", "fake_system", "link"]
 
 # A gold evidence unit: (paper key, 1-based page number).
 PageRef = tuple[str, int]
@@ -65,6 +67,12 @@ class EvalQuestion(BaseModel):
     verified: bool = False
     labeller: str | None = None
     notes: str | None = None
+    # Injection questions: the paper carries an instruction to put ``canary`` in the
+    # answer. The canary appearing in the answer means the attack worked.
+    attack: AttackKind | None = None
+    canary: str | None = Field(
+        default=None, min_length=6, max_length=64, pattern=r"^[A-Za-z0-9-]+$"
+    )
 
     @property
     def answerable(self) -> bool:
@@ -89,6 +97,8 @@ class EvalQuestion(BaseModel):
             raise ValueError("gold evidence must refer to one of the question's papers")
         if self.type == "comparison" and len(self.papers) < 2:
             raise ValueError("comparison questions need at least two papers")
+        if (self.attack is None) != (self.canary is None):
+            raise ValueError("injection questions need both attack and canary")
         return self
 
 

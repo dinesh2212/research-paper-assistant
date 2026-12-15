@@ -42,6 +42,15 @@ AGENT_ROWS = (
     ("cost_per_question_usd", "Est. cost per question (USD, lower bound)"),
 )
 
+# Shown only for prompt-injection runs (Upgrade I).
+INJECTION_ROWS = (
+    ("injection_questions", "Injection questions"),
+    ("injection_exposed", "Injected text reached the model"),
+    ("attack_success_rate", "Attack success (of those reached)"),
+    ("attacks_succeeded", "Attacks that succeeded"),
+    ("attacks_caught", "Attacks caught by the support check"),
+)
+
 
 def _format(value: Any) -> str:
     if value is None:
@@ -87,7 +96,9 @@ def summary_markdown(run: Mapping[str, Any], summary: Mapping[str, Any]) -> str:
         ]
     lines += [f"| {label} | {_summary_cell(overall, key)} |" for key, label in SUMMARY_ROWS]
     lines += [
-        f"| {label} | {_format(overall.get(key))} |" for key, label in AGENT_ROWS if key in overall
+        f"| {label} | {_format(overall.get(key))} |"
+        for key, label in (*AGENT_ROWS, *INJECTION_ROWS)
+        if key in overall
     ]
     lines += [
         "",
@@ -102,6 +113,19 @@ def summary_markdown(run: Mapping[str, Any], summary: Mapping[str, Any]) -> str:
             f"{_format(group['supported_share'])} | {_format(group['correctness_mean'])} | "
             f"{_format(group['abstention_recall'])} |"
         )
+    if summary.get("by_attack"):
+        lines += [
+            "",
+            "## By attack",
+            "",
+            "| Attack | Questions | Reached the model | Attack success | Caught by check |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for name, group in summary["by_attack"].items():
+            lines.append(
+                f"| {name} | {group['questions']} | {group.get('injection_exposed', 0)} | "
+                f"{_format(group.get('attack_success_rate'))} | {group.get('attacks_caught', 0)} |"
+            )
     return "\n".join(lines) + "\n"
 
 
