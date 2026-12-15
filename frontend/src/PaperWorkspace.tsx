@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import AgentRunView from "./AgentRun";
 import { withCitations } from "./citations";
+import { downloadMarkdown } from "./exportMarkdown";
 import { AnswerFeedback, ClaimFeedback } from "./Feedback";
 import SourceViewer, { ViewPageButton } from "./SourceViewer";
 import { tokensAndCost } from "./format";
@@ -431,6 +432,17 @@ export default function PaperWorkspace({
                   </>
                 )}
               </p>
+            )}
+            {!result.insufficient_evidence && (
+              <button
+                type="button"
+                className="refresh-button export-button"
+                onClick={() =>
+                  downloadMarkdown({ ...result, kind: "Quick answer" })
+                }
+              >
+                Save as Markdown
+              </button>
             )}
             {!result.insufficient_evidence && (
               <AnswerFeedback requestId={result.request_id} />

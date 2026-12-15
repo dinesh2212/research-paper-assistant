@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { papersLabel } from "./agentEvents";
 import type { AgentPlan, AgentResult, AgentSource } from "./api";
 import { withCitations } from "./citations";
+import { downloadMarkdown } from "./exportMarkdown";
 import { ViewPageButton } from "./SourceViewer";
 import { AnswerFeedback, ClaimFeedback } from "./Feedback";
 import { tokensAndCost } from "./format";
@@ -197,6 +198,23 @@ function ResultView({
           </>
         )}
       </p>
+      {rateable && (
+        <button
+          type="button"
+          className="refresh-button export-button"
+          onClick={() =>
+            downloadMarkdown({
+              ...result,
+              kind:
+                result.status === "partial"
+                  ? "Agent answer (partial)"
+                  : "Agent answer",
+            })
+          }
+        >
+          Save as Markdown
+        </button>
+      )}
       {rateable && <AnswerFeedback requestId={result.request_id} />}
       <h3>Sources</h3>
       <ol className="source-list">

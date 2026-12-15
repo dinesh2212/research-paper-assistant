@@ -905,3 +905,8 @@ footer {
   line-height: 1.7;
   font-size: 0.9rem;
 }
+
+.export-button {
+  display: block;
+  padding-left: 0;
+}

@@ -176,6 +176,9 @@ describe("App", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Get answer" }));
     fireEvent.click(await screen.findByRole("link", { name: "[1]" }));
+    expect(
+      screen.getByRole("button", { name: "Save as Markdown" }),
+    ).toBeInTheDocument();
 
     const viewer = await screen.findByRole("dialog", {
       name: "Page 3 of Battery study",
