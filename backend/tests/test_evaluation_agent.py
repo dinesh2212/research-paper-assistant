@@ -98,11 +98,13 @@ def test_summary_scores_routing_tool_calls_and_cost() -> None:
     assert overall["agent_partial_share"] == 2 / 3
     # Without a judge only the unanswerable question has a known outcome.
     assert overall["task_success_rate"] == 0.0
+    assert overall["task_success_known"] == 1
 
     add_cost(summary, input_per_mtok=3.0, output_per_mtok=15.0)
     assert overall["cost_per_question_usd"] == (2000 * 3 + 500 * 15) / 1_000_000
     run = {"run_id": "r", "questions_file": "q.jsonl", "judge_model": None, "endpoint": "agent"}
     markdown = summary_markdown({**run, "agent_mode": "auto"}, summary)
+    assert "| Task success (judge) | 0.000 (1 of 3) |" in markdown
     assert "Endpoint: agent (mode auto)" in markdown
     assert "| Router agreement with question type | 0.667 |" in markdown
     assert "Est. cost per question" in markdown

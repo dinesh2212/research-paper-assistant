@@ -320,6 +320,9 @@ def _summarize_group(results: Sequence[QuestionResult]) -> dict[str, Any]:
     outcomes = [result.task_success for result in completed]
     known = [outcome for outcome in outcomes if outcome is not None]
     summary["task_success_rate"] = sum(known) / len(known) if known else None
+    # Without a judge only refusals and unanswerable questions have a known outcome,
+    # so the rate can rest on a handful of questions: the report says how many.
+    summary["task_success_known"] = len(known)
     routed = [result for result in completed if result.route is not None]
     if routed:
         summary.update(_agent_summary(routed))

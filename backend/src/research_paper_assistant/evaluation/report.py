@@ -51,6 +51,16 @@ def _format(value: Any) -> str:
     return str(value)
 
 
+def _summary_cell(overall: Mapping[str, Any], key: str) -> str:
+    cell = _format(overall.get(key))
+    known = overall.get("task_success_known")
+    if key == "task_success_rate" and overall.get(key) is not None and known is not None:
+        # The rate counts only questions whose outcome is known; without a judge that
+        # is just the refusals and unanswerable questions.
+        cell += f" ({known} of {overall.get('completed', known)})"
+    return cell
+
+
 def summary_markdown(run: Mapping[str, Any], summary: Mapping[str, Any]) -> str:
     """A Markdown results table, ready to paste into evals/RESULTS.md."""
 
@@ -75,7 +85,7 @@ def summary_markdown(run: Mapping[str, Any], summary: Mapping[str, Any]) -> str:
             "reaches Cohen's kappa >= 0.6.",
             "",
         ]
-    lines += [f"| {label} | {_format(overall.get(key))} |" for key, label in SUMMARY_ROWS]
+    lines += [f"| {label} | {_summary_cell(overall, key)} |" for key, label in SUMMARY_ROWS]
     lines += [
         f"| {label} | {_format(overall.get(key))} |" for key, label in AGENT_ROWS if key in overall
     ]
