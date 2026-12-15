@@ -57,5 +57,6 @@ def judge_config_for_answers(settings: Settings) -> JudgeConfig:
     return JudgeConfig(
         base_url=f"{settings.ollama_url.rstrip('/')}/v1",
         model=settings.ollama_generation_model,
+        ollama_num_ctx=settings.generation_context_tokens,
         timeout_seconds=settings.generation_timeout_seconds,
     )

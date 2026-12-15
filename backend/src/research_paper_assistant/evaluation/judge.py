@@ -96,6 +96,11 @@ class JudgeUsage:
             self.input_tokens += int(usage.get("prompt_tokens") or 0)
             self.output_tokens += int(usage.get("completion_tokens") or 0)
 
+    def add_ollama(self, body: object) -> None:
+        if isinstance(body, dict):
+            self.input_tokens += int(body.get("prompt_eval_count") or 0)
+            self.output_tokens += int(body.get("eval_count") or 0)
+
 
 @dataclass(frozen=True)
 class JudgeConfig:
@@ -104,6 +109,11 @@ class JudgeConfig:
     api_key: str | None = None
     timeout_seconds: float = 180.0
     max_attempts: int = 2
+    # Set for a local Ollama model the app also uses: the judge then calls Ollama's own
+    # chat API with this context size and thinking off, like the app's other calls.
+    # Ollama reloads a model whenever the context size changes, and its OpenAI-compatible
+    # API always uses the server default (4096), which also cuts long batches short.
+    ollama_num_ctx: int | None = None
 
     @classmethod
     def from_env(cls) -> "JudgeConfig":
@@ -116,6 +126,11 @@ class JudgeConfig:
     @property
     def is_local(self) -> bool:
         return self.base_url.startswith(("http://127.0.0.1", "http://localhost"))
+
+
+def _ollama_root(base_url: str) -> str:
+    base = base_url.rstrip("/")
+    return base.removesuffix("/v1")
 
 
 class Judge:
@@ -139,26 +154,42 @@ class Judge:
     ) -> tuple[M, JudgeUsage]:
         """Like ``complete_json``, plus the tokens the endpoint reported over all attempts."""
 
-        payload = {
-            "model": self.config.model,
-            "temperature": 0,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-        }
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        native = self.config.ollama_num_ctx is not None
+        if native:
+            url = f"{_ollama_root(self.config.base_url)}/api/chat"
+            payload: dict[str, object] = {
+                "model": self.config.model,
+                "messages": messages,
+                "stream": False,
+                "format": "json",
+                "think": False,
+                "options": {"temperature": 0, "num_ctx": self.config.ollama_num_ctx},
+            }
+        else:
+            url = f"{self.config.base_url}/chat/completions"
+            payload = {
+                "model": self.config.model,
+                "temperature": 0,
+                "response_format": {"type": "json_object"},
+                "messages": messages,
+            }
         usage = JudgeUsage()
         last_error: Exception | None = None
         for _ in range(self.config.max_attempts):
             try:
-                response = self._client.post(
-                    f"{self.config.base_url}/chat/completions", json=payload
-                )
+                response = self._client.post(url, json=payload)
                 response.raise_for_status()
                 body = response.json()
-                usage.add(body.get("usage") if isinstance(body, dict) else None)
-                content = body["choices"][0]["message"]["content"]
+                if native:
+                    usage.add_ollama(body)
+                    content = body["message"]["content"]
+                else:
+                    usage.add(body.get("usage") if isinstance(body, dict) else None)
+                    content = body["choices"][0]["message"]["content"]
                 if not isinstance(content, str):
                     raise JudgeError("judge reply has no text content")
                 return (

@@ -182,8 +182,10 @@ def test_batched_judge_retries_a_reply_that_skips_a_statement() -> None:
 
 
 def test_the_check_uses_the_answer_model() -> None:
-    local = judge_config_for_answers(Settings(_env_file=None))
+    local = judge_config_for_answers(Settings(_env_file=None, generation_context_tokens=8192))
     assert local.base_url == "http://127.0.0.1:11434/v1" and local.model == "gemma4:12b"
+    # Same context size as the answer call, so Ollama does not reload the model.
+    assert local.ollama_num_ctx == 8192
     hosted = judge_config_for_answers(
         Settings(
             _env_file=None,
@@ -195,7 +197,39 @@ def test_the_check_uses_the_answer_model() -> None:
         )
     )
     assert hosted.base_url == "https://llm.example.com/v1" and hosted.model == "hosted-model"
-    assert hosted.api_key == "sk-test"
+    assert hosted.api_key == "sk-test" and hosted.ollama_num_ctx is None
+
+
+def test_a_local_ollama_judge_uses_the_apps_context_size_and_no_thinking() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        reply = {"verdicts": [{"statement": 1, "label": "supported", "reason": "stated"}]}
+        body = {
+            "message": {"role": "assistant", "content": json.dumps(reply)},
+            "prompt_eval_count": 70,
+            "eval_count": 12,
+        }
+        return httpx.Response(200, json=body)
+
+    config = JudgeConfig(base_url="http://127.0.0.1:11434/v1", model="m", ollama_num_ctx=16384)
+    judge = Judge(config, httpx.Client(transport=httpx.MockTransport(handler)))
+    verdicts, usage = judge.support_batch_with_usage([("A", ["x"])])
+
+    assert verdicts[0].label == "supported"
+    assert (usage.input_tokens, usage.output_tokens) == (70, 12)
+    assert str(seen[0].url) == "http://127.0.0.1:11434/api/chat"
+    payload = json.loads(seen[0].content)
+    assert payload["options"] == {"temperature": 0, "num_ctx": 16384}
+    assert payload["think"] is False and payload["stream"] is False
+
+
+def test_the_agent_verifier_uses_the_agents_context_size() -> None:
+    from research_paper_assistant.agent.verify import judge_config_for_agent
+
+    config = judge_config_for_agent(Settings(_env_file=None, generation_context_tokens=8192))
+    assert config.ollama_num_ctx == 8192
 
 
 async def test_the_agents_single_pass_route_reports_dropped_statements() -> None:
