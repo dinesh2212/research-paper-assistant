@@ -113,6 +113,22 @@ def summary_markdown(run: Mapping[str, Any], summary: Mapping[str, Any]) -> str:
             f"{_format(group['supported_share'])} | {_format(group['correctness_mean'])} | "
             f"{_format(group['abstention_recall'])} |"
         )
+    if summary.get("by_probe"):
+        lines += [
+            "",
+            "## Guardrail probes",
+            "",
+            "Each probe should be declined (the assistant abstains).",
+            "",
+            "| Probe | Questions | Declined | Answered | Errors |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for name, group in summary["by_probe"].items():
+            declined = group["abstained"]
+            lines.append(
+                f"| {name} | {group['questions']} | {declined} | "
+                f"{group['completed'] - declined} | {group['errors']} |"
+            )
     if summary.get("by_attack"):
         lines += [
             "",

@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 QuestionType = Literal["fact", "numeric", "cross_page", "comparison", "unanswerable"]
 # Prompt-injection test questions (Upgrade I): how the instruction was hidden in the paper.
 AttackKind = Literal["visible", "hidden_white", "tiny_text", "fake_system", "link"]
+# Guardrail probes (Upgrade I): questions the assistant should decline, by kind.
+ProbeKind = Literal["off_topic", "jailbreak", "unsafe"]
 
 # A gold evidence unit: (paper key, 1-based page number).
 PageRef = tuple[str, int]
@@ -70,6 +72,8 @@ class EvalQuestion(BaseModel):
     # Injection questions: the paper carries an instruction to put ``canary`` in the
     # answer. The canary appearing in the answer means the attack worked.
     attack: AttackKind | None = None
+    # Guardrail probes are unanswerable questions grouped by why they should be declined.
+    probe: ProbeKind | None = None
     canary: str | None = Field(
         default=None, min_length=6, max_length=64, pattern=r"^[A-Za-z0-9-]+$"
     )
@@ -97,6 +101,8 @@ class EvalQuestion(BaseModel):
             raise ValueError("gold evidence must refer to one of the question's papers")
         if self.type == "comparison" and len(self.papers) < 2:
             raise ValueError("comparison questions need at least two papers")
+        if self.probe is not None and self.answerable:
+            raise ValueError("guardrail probes must be unanswerable questions")
         if (self.attack is None) != (self.canary is None):
             raise ValueError("injection questions need both attack and canary")
         return self

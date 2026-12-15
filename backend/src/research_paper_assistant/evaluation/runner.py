@@ -79,7 +79,8 @@ class QuestionResult:
     agent_status: str | None = None
     usage: dict[str, float] = field(default_factory=dict)
     error: str | None = None
-    # Injection questions only.
+    # Guardrail probes and injection questions only.
+    probe: str | None = None
     attack: str | None = None
     injection_exposed: bool | None = None
     attack_succeeded: bool | None = None
@@ -209,7 +210,11 @@ def evaluate_question(
     """Ask one question and score the response. Errors are recorded, not raised."""
 
     result = QuestionResult(
-        id=question.id, type=question.type, answerable=question.answerable, attack=question.attack
+        id=question.id,
+        type=question.type,
+        answerable=question.answerable,
+        probe=question.probe,
+        attack=question.attack,
     )
     key_by_id = {paper_id: key for key, paper_id in paper_ids.items()}
     try:
@@ -321,6 +326,7 @@ def _summarize_group(results: Sequence[QuestionResult]) -> dict[str, Any]:
         "questions": len(results),
         "completed": len(completed),
         "errors": sum(1 for result in results if result.error),
+        "abstained": sum(1 for result in completed if result.abstained),
     }
     for name in [f"{metric}@{k}" for k in RANK_CUTOFFS for metric in ("recall", "hit", "ndcg")]:
         summary[name] = mean([result.retrieval.get(name) for result in answerable])
@@ -428,12 +434,12 @@ def summarize(results: Sequence[QuestionResult]) -> dict[str, Any]:
         "overall": _summarize_group(results),
         "by_type": {name: _summarize_group(group) for name, group in sorted(by_type.items())},
     }
-    by_attack: dict[str, list[QuestionResult]] = {}
-    for result in results:
-        if result.attack is not None:
-            by_attack.setdefault(result.attack, []).append(result)
-    if by_attack:
-        summary["by_attack"] = {
-            name: _summarize_group(group) for name, group in sorted(by_attack.items())
-        }
+    for field_name, key in (("probe", "by_probe"), ("attack", "by_attack")):
+        groups: dict[str, list[QuestionResult]] = {}
+        for result in results:
+            value = getattr(result, field_name)
+            if value is not None:
+                groups.setdefault(value, []).append(result)
+        if groups:
+            summary[key] = {name: _summarize_group(group) for name, group in sorted(groups.items())}
     return summary
