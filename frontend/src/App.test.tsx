@@ -3,6 +3,36 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
 
+// The source viewer loads PDF.js lazily; tests stand in a one-line page.
+vi.mock("./pdfDocuments", () => ({
+  loadPdfJs: () =>
+    Promise.resolve({ Util: { transform: () => [1, 0, 0, 10, 50, 100] } }),
+  loadPaper: () =>
+    Promise.resolve({
+      getPage: () =>
+        Promise.resolve({
+          getViewport: () => ({
+            width: 600,
+            height: 800,
+            scale: 1,
+            transform: [],
+          }),
+          render: () => ({ promise: Promise.resolve(), cancel: () => {} }),
+          getTextContent: () =>
+            Promise.resolve({
+              items: [
+                {
+                  str: "Capacity decreased by ten percent.",
+                  transform: [],
+                  width: 200,
+                  hasEOL: true,
+                },
+              ],
+            }),
+        }),
+    }),
+}));
+
 const healthResponse = {
   status: "ok",
   services: {
@@ -101,10 +131,68 @@ describe("App", () => {
     expect(
       await screen.findByText("Capacity decreased by ten percent."),
     ).toBeInTheDocument();
-    expect(screen.getByText("Capacity fell by 10%. [1]")).toBeInTheDocument();
+    expect(screen.getByText(/^Capacity fell by 10%\./)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "[1]" })).toBeInTheDocument();
     expect(screen.getByText("Page 3")).toBeInTheDocument();
     expect(screen.getByText("[1] Battery study")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Get answer" })).toBeEnabled();
+  });
+
+  it("opens the cited page with the passage highlighted", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      if (input === "/api/v1/config" || input === "/api/v1/agent/config")
+        return Promise.resolve(json({ detail: "Not Found" }, 404));
+      if (input === "/api/v1/health/ready")
+        return Promise.resolve(json(healthResponse));
+      if (input === "/api/v1/papers")
+        return Promise.resolve(json([readyPaper]));
+      return Promise.resolve(
+        json({
+          question: "What changed?",
+          paper_ids: ["paper-a"],
+          candidate_count: 1,
+          answer: "Capacity fell by 10%. [1]",
+          insufficient_evidence: false,
+          sources: [
+            {
+              source_id: 1,
+              paper_id: "paper-a",
+              paper_title: "Battery study",
+              page_number: 3,
+              chunk_id: "chunk-a",
+              excerpt: "Capacity decreased by ten percent.",
+              score: 0.8,
+            },
+          ],
+        }),
+      );
+    });
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Battery study" }),
+    );
+    fireEvent.change(screen.getByLabelText("Your question"), {
+      target: { value: "What changed?" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Get answer" }));
+    fireEvent.click(await screen.findByRole("link", { name: "[1]" }));
+
+    const viewer = await screen.findByRole("dialog", {
+      name: "Page 3 of Battery study",
+    });
+    expect(await screen.findAllByTestId("source-mark")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Open full PDF" })).toHaveAttribute(
+      "href",
+      "/api/v1/papers/paper-a/file#page=3",
+    );
+    expect(viewer).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "View on page" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close page view" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("shows statements that the support check dropped", async () => {

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 
 import AgentRunView from "./AgentRun";
+import { withCitations } from "./citations";
 import { AnswerFeedback, ClaimFeedback } from "./Feedback";
+import SourceViewer, { ViewPageButton } from "./SourceViewer";
 import { tokensAndCost } from "./format";
 import { useAgentRun } from "./useAgentRun";
 import {
@@ -14,6 +16,7 @@ import {
   type AgentConfig,
   type AgentMode,
   type AnswerResponse,
+  type ViewableSource,
 } from "./api";
 
 interface Props {
@@ -48,6 +51,8 @@ export default function PaperWorkspace({
   const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
   const [mode, setMode] = useState<AgentMode>("auto");
   const [reviewPlan, setReviewPlan] = useState(false);
+  const [viewing, setViewing] = useState<ViewableSource | null>(null);
+  const closeViewer = useCallback(() => setViewing(null), []);
 
   // The agent controls appear only when the backend has the agent switched on.
   useEffect(() => {
@@ -134,6 +139,7 @@ export default function PaperWorkspace({
     setSearching(true);
     setSearchError("");
     setResult(null);
+    setViewing(null);
     agent.clear();
     if (agentConfig && mode !== "single_pass") {
       agent.start({
@@ -355,6 +361,7 @@ export default function PaperWorkspace({
           state={agent.state}
           onDecide={agent.decide}
           onStop={agent.stop}
+          onViewSource={setViewing}
         />
         {result && (
           <section className="search-results" aria-label="Answer and sources">
@@ -364,7 +371,18 @@ export default function PaperWorkspace({
               .filter(Boolean)
               .map((paragraph, index) => (
                 <div className="claim-row" key={index}>
-                  <p className="generated-answer">{paragraph}</p>
+                  <p className="generated-answer">
+                    {withCitations(
+                      paragraph,
+                      new Set(result.sources.map((item) => item.source_id)),
+                      (id) =>
+                        setViewing(
+                          result.sources.find(
+                            (item) => item.source_id === id,
+                          ) ?? null,
+                        ),
+                    )}
+                  </p>
                   {!result.insufficient_evidence && (
                     <ClaimFeedback
                       requestId={result.request_id}
@@ -425,7 +443,10 @@ export default function PaperWorkspace({
             </p>
             <ol className="source-list">
               {result.sources.map((source) => (
-                <li key={source.source_id}>
+                <li
+                  key={source.source_id}
+                  id={`source-${String(source.source_id)}`}
+                >
                   <div className="source-heading">
                     <strong>
                       [{source.source_id}] {source.paper_title}
@@ -433,12 +454,20 @@ export default function PaperWorkspace({
                     <span>Page {source.page_number}</span>
                   </div>
                   <blockquote>{source.excerpt}</blockquote>
+                  <ViewPageButton onClick={() => setViewing(source)} />
                 </li>
               ))}
             </ol>
           </section>
         )}
       </article>
+      {viewing && (
+        <SourceViewer
+          key={`${viewing.paper_id}:${String(viewing.page_number)}:${String(viewing.source_id)}`}
+          source={viewing}
+          onClose={closeViewer}
+        />
+      )}
     </div>
   );
 }

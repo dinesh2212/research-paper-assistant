@@ -1,40 +1,12 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 
 import { papersLabel } from "./agentEvents";
-import type { AgentPlan, AgentResult } from "./api";
+import type { AgentPlan, AgentResult, AgentSource } from "./api";
+import { withCitations } from "./citations";
+import { ViewPageButton } from "./SourceViewer";
 import { AnswerFeedback, ClaimFeedback } from "./Feedback";
 import { tokensAndCost } from "./format";
 import type { AgentRunState } from "./useAgentRun";
-
-const CITATION = /(\[\d+\])/;
-
-function withCitations(text: string, sourceIds: Set<number>): ReactNode[] {
-  return text.split(CITATION).map((part, index) => {
-    const match = /^\[(\d+)\]$/.exec(part);
-    const id = match ? Number(match[1]) : NaN;
-    if (!match || !sourceIds.has(id))
-      return <Fragment key={index}>{part}</Fragment>;
-    return (
-      <a
-        key={index}
-        className="citation-link"
-        href={`#agent-source-${String(id)}`}
-        onClick={(event) => {
-          event.preventDefault();
-          document
-            .getElementById(`agent-source-${String(id)}`)
-            ?.scrollIntoView({ behavior: "smooth", block: "center" });
-        }}
-      >
-        {part}
-      </a>
-    );
-  });
-}
-
-function citationList(ids: number[], sourceIds: Set<number>): ReactNode {
-  return withCitations(ids.map((id) => `[${String(id)}]`).join(" "), sourceIds);
-}
 
 function PlanReview({
   plan,
@@ -79,8 +51,24 @@ function PlanReview({
   );
 }
 
-function ResultView({ result }: { result: AgentResult }) {
+function ResultView({
+  result,
+  onViewSource,
+}: {
+  result: AgentResult;
+  onViewSource?: (source: AgentSource) => void;
+}) {
   const sourceIds = new Set(result.sources.map((source) => source.source_id));
+  const select = (id: number) => {
+    const source = result.sources.find((item) => item.source_id === id);
+    if (source && onViewSource) onViewSource(source);
+    else
+      document
+        .getElementById(`agent-source-${String(id)}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+  const cite = (text: string) =>
+    withCitations(text, sourceIds, select, "agent-source");
   const paragraphs = result.answer.split(/\n\n+/).filter(Boolean);
   const usage = result.usage;
   const rateable =
@@ -100,9 +88,7 @@ function ResultView({ result }: { result: AgentResult }) {
       ) : (
         paragraphs.map((paragraph, index) => (
           <div className="claim-row" key={index}>
-            <p className="generated-answer">
-              {withCitations(paragraph, sourceIds)}
-            </p>
+            <p className="generated-answer">{cite(paragraph)}</p>
             {rateable && (
               <ClaimFeedback
                 requestId={result.request_id}
@@ -158,7 +144,12 @@ function ResultView({ result }: { result: AgentResult }) {
                     <td key={index}>
                       {cell.verified && cell.text ? (
                         <>
-                          {cell.text} {citationList(cell.source_ids, sourceIds)}
+                          {cell.text}{" "}
+                          {cite(
+                            cell.source_ids
+                              .map((id) => `[${String(id)}]`)
+                              .join(" "),
+                          )}
                           <ClaimFeedback
                             requestId={result.request_id}
                             target={{
@@ -224,6 +215,9 @@ function ResultView({ result }: { result: AgentResult }) {
               </span>
             </div>
             <blockquote>{source.excerpt}</blockquote>
+            {onViewSource && (
+              <ViewPageButton onClick={() => onViewSource(source)} />
+            )}
           </li>
         ))}
       </ol>
@@ -235,10 +229,12 @@ export default function AgentRunView({
   state,
   onDecide,
   onStop,
+  onViewSource,
 }: {
   state: AgentRunState;
   onDecide: (approved: boolean) => void;
   onStop: () => void;
+  onViewSource?: (source: AgentSource) => void;
 }) {
   const [seconds, setSeconds] = useState(0);
   const running = state.phase === "running";
@@ -291,7 +287,9 @@ export default function AgentRunView({
           {state.error}
         </p>
       )}
-      {state.result && <ResultView result={state.result} />}
+      {state.result && (
+        <ResultView result={state.result} onViewSource={onViewSource} />
+      )}
     </div>
   );
 }

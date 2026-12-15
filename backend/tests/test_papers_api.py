@@ -301,3 +301,25 @@ async def test_page_read_finishes_before_concurrent_deletion(
         release.set()
     assert (await read).status_code == 200
     assert (await delete).status_code == 204
+
+
+async def test_file_endpoint_returns_the_stored_pdf_of_a_ready_paper(
+    client: httpx.AsyncClient, database: Database
+) -> None:
+    pdf = make_pdf("Viewer evidence")
+    paper_id = (await upload_pdf(client, pdf, "My paper (v2).pdf")).json()["id"]
+    assert (await client.get(f"/api/v1/papers/{paper_id}/file")).status_code == 409
+
+    async with database.session() as session:
+        paper = await session.get(Paper, paper_id)
+        assert paper is not None
+        paper.status = "ready"
+        await session.commit()
+
+    response = await client.get(f"/api/v1/papers/{paper_id}/file")
+    assert response.status_code == 200
+    assert response.content == pdf
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"] == 'inline; filename="My_paper_v2_.pdf"'
+    assert "immutable" in response.headers["cache-control"]
+    assert (await client.get(f"/api/v1/papers/{uuid4()}/file")).status_code == 404

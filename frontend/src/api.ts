@@ -173,6 +173,20 @@ export function getPaper(id: string): Promise<PaperDetail> {
   return requestJson<PaperDetail>(`/api/v1/papers/${encodeURIComponent(id)}`);
 }
 
+/** The stored PDF of a ready paper, for the source viewer and "open full PDF". */
+export function paperFileUrl(id: string): string {
+  return `/api/v1/papers/${encodeURIComponent(id)}/file`;
+}
+
+/** What the source viewer needs from a quick-answer or agent source. */
+export interface ViewableSource {
+  source_id: number;
+  paper_id: string;
+  paper_title: string;
+  page_number: number;
+  excerpt: string;
+}
+
 export function answerQuestion(
   question: string,
   paperIds: string[],

@@ -1,5 +1,6 @@
 """Paper library routes."""
 
+import re
 from typing import Annotated
 from uuid import UUID
 
@@ -126,6 +127,48 @@ async def get_page_text(
             page_count=paper.page_count,
             text=text,
         )
+
+
+@router.get(
+    "/{paper_id}/file",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}, "description": "The stored PDF"}},
+)
+async def get_paper_file(
+    paper_id: UUID,
+    paper_service: Annotated[PaperService, Depends(get_paper_service)],
+) -> Response:
+    """Return the stored PDF of a ready paper, for the in-page source viewer (read-only)."""
+
+    # Read the whole file under the lock so a concurrent delete cannot cut it short.
+    async with paper_service.paper_lock(paper_id):
+        try:
+            paper = await paper_service.get_paper(paper_id)
+        except PaperNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        if paper.status != "ready":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=f"Paper is {paper.status}, not ready"
+            )
+        try:
+            content = await to_thread.run_sync(paper_service.stored_path(paper).read_bytes)
+        except OSError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The stored PDF could not be read",
+            ) from exc
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", paper.original_filename).strip("._") or "paper"
+    if not name.lower().endswith(".pdf"):
+        name += ".pdf"
+    return Response(
+        content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{name}"',
+            # The bytes of a stored paper never change; a re-upload gets a new id.
+            "Cache-Control": "private, max-age=86400, immutable",
+        },
+    )
 
 
 @router.delete("/{paper_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=AdminOnly)
