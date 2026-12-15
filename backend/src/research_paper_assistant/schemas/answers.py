@@ -1,5 +1,7 @@
 """Answer contracts and the structured output requested from the local model."""
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from research_paper_assistant.schemas.observability import AnswerUsage, CostSummary
@@ -24,6 +26,10 @@ class AnswerResponse(RetrievalResponse):
     answer: str
     insufficient_evidence: bool
     usage: AnswerUsage = Field(default_factory=AnswerUsage)
+    # Upgrade I support check: "checked" when every kept statement was judged supported,
+    # "unavailable" when the check failed and the statements are shown unchecked.
+    support_check: Literal["off", "checked", "unavailable"] = "off"
+    unverified: list[str] = Field(default_factory=list)
     # Set by the API: the id feedback refers to, the Langfuse trace and its cost.
     request_id: str | None = None
     trace_id: str | None = None

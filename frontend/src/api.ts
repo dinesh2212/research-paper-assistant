@@ -56,6 +56,10 @@ export interface RequestInfo {
 export interface AnswerResponse extends RetrievalResponse, RequestInfo {
   answer: string;
   insufficient_evidence: boolean;
+  /** Upgrade I: whether each statement was checked against its cited passages. */
+  support_check?: "off" | "checked" | "unavailable";
+  /** Statements the support check dropped. */
+  unverified?: string[];
   usage?: {
     llm_calls: number;
     input_tokens: number;

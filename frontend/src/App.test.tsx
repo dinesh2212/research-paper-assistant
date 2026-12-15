@@ -107,6 +107,56 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Get answer" })).toBeEnabled();
   });
 
+  it("shows statements that the support check dropped", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      if (input === "/api/v1/config" || input === "/api/v1/agent/config")
+        return Promise.resolve(json({ detail: "Not Found" }, 404));
+      if (input === "/api/v1/health/ready")
+        return Promise.resolve(json(healthResponse));
+      if (input === "/api/v1/papers")
+        return Promise.resolve(json([readyPaper]));
+      return Promise.resolve(
+        json({
+          question: "What changed?",
+          paper_ids: ["paper-a"],
+          candidate_count: 1,
+          answer: "Capacity fell by 10%. [1]",
+          insufficient_evidence: false,
+          support_check: "checked",
+          unverified: ["The cells lasted 2,000 cycles."],
+          sources: [
+            {
+              source_id: 1,
+              paper_id: "paper-a",
+              paper_title: "Battery study",
+              page_number: 3,
+              chunk_id: "chunk-a",
+              excerpt: "Capacity decreased by ten percent.",
+              score: 0.8,
+            },
+          ],
+        }),
+      );
+    });
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Battery study" }),
+    );
+    fireEvent.change(screen.getByLabelText("Your question"), {
+      target: { value: "What changed?" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Get answer" }));
+    expect(
+      await screen.findByText(
+        "Each statement was checked against its cited passages.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Not verified (1)")).toBeInTheDocument();
+    expect(
+      screen.getByText("The cells lasted 2,000 cycles."),
+    ).toBeInTheDocument();
+  });
+
   it("shows retrieval errors, permits retry, and explains empty results", async () => {
     let attempts = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {

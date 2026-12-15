@@ -375,7 +375,27 @@ export default function PaperWorkspace({
                 </div>
               ))}
             {!result.insufficient_evidence && (
-              <p>Check the cited excerpts below to verify the answer.</p>
+              <p>
+                {result.support_check === "checked"
+                  ? "Each statement was checked against its cited passages."
+                  : "Check the cited excerpts below to verify the answer."}
+              </p>
+            )}
+            {result.support_check === "unavailable" && (
+              <p className="agent-note">
+                The statements could not be checked against their passages this
+                time, so they are shown unchecked.
+              </p>
+            )}
+            {(result.unverified?.length ?? 0) > 0 && (
+              <details className="unverified">
+                <summary>Not verified ({result.unverified?.length})</summary>
+                <ul>
+                  {result.unverified?.map((item, index) => (
+                    <li key={index}>{item}</li>
+                  ))}
+                </ul>
+              </details>
             )}
             {result.usage && (
               <p className="agent-usage">
