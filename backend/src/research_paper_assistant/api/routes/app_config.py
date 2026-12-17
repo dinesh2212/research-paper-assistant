@@ -15,6 +15,9 @@ class AppConfig(BaseModel):
     library_editable: bool
     model_provider: Literal["ollama", "openai"]
     generation_model: str
+    # arXiv paper finder (change request 2): on, papers per load, open licences only.
+    arxiv_finder: bool = False
+    arxiv_max_per_load: int = 0
 
 
 @router.get("/config", response_model=AppConfig)
@@ -25,4 +28,8 @@ async def app_config(request: Request) -> AppConfig:
         library_editable=not settings.demo_mode,
         model_provider=settings.model_provider,
         generation_model=settings.generation_model,
+        arxiv_finder=getattr(request.app.state, "arxiv_finder", None) is not None,
+        arxiv_max_per_load=(
+            settings.arxiv_demo_max_per_load if settings.demo_mode else settings.arxiv_max_per_load
+        ),
     )

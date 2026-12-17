@@ -157,6 +157,9 @@ class RetrievalService:
     async def retrieve(self, request: RetrievalRequest) -> RetrievalResponse:
         # Reject pending/processing selections promptly, before waiting on locks.
         await self._ready_papers(request.paper_ids)
+        mark_used = getattr(self.papers, "mark_used", None)
+        if mark_used is not None:
+            await mark_used(request.paper_ids)
         async with asyncio.timeout(self.timeout_seconds), AsyncExitStack() as stack:
             # Globally ordered acquisition prevents deadlock for overlapping selections.
             for paper_id in sorted(request.paper_ids):

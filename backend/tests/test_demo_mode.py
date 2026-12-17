@@ -107,9 +107,13 @@ async def test_config_tells_the_web_app_what_to_show(
         "library_editable": True,
         "model_provider": "ollama",
         "generation_model": "gemma4:12b",
+        # These tests inject services, so the arXiv finder is not built.
+        "arxiv_finder": False,
+        "arxiv_max_per_load": 10,
     }
     demo = (await demo_client.get("/api/v1/config")).json()
     assert demo["demo_mode"] is True and demo["library_editable"] is False
+    assert demo["arxiv_max_per_load"] == 5
     assert "admin" not in str(demo)
 
 

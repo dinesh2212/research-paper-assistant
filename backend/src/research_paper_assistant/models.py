@@ -38,6 +38,25 @@ class Paper(Base):
     )
 
 
+class ArxivSource(Base):
+    """The arXiv paper a library paper came from, when the arXiv finder loaded it.
+
+    A table of its own, so existing databases gain it without a migration.
+    """
+
+    __tablename__ = "arxiv_sources"
+
+    paper_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("papers.id", ondelete="CASCADE"), primary_key=True
+    )
+    arxiv_id: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    licence: Mapped[str] = mapped_column(String(200), default="")
+    # Loaded by a visitor of the public demo: removed when unused or when space runs out.
+    added_in_demo: Mapped[bool] = mapped_column(default=False, index=True)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
 class IngestionJob(Base):
     """Persistent state for a paper ingestion attempt."""
 
