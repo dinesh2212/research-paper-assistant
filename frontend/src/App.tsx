@@ -153,6 +153,7 @@ function App() {
             onPapersChange={setPapers}
             available={loadState === "ready"}
             libraryEditable={config.library_editable}
+            arxivFinder={config.arxiv_finder ?? false}
           />
         </div>
 

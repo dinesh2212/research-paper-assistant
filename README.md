@@ -151,6 +151,8 @@ The frontend provides:
 - empty-library and backend-offline states
 - PDF upload with automatic ingestion-status updates and failure explanations
 - explicit selection of up to 20 ready papers and a question form
+- a short library list (the ten most recently used papers) with a title search for the rest
+- an arXiv paper finder that suggests papers for a question and loads the ones you choose
 - generated answers with numbered citations and insufficient-evidence handling
 - feedback on each answer, statement and comparison cell, with time, tokens and cost
 - retrieved source excerpts with paper titles and physical PDF page numbers
@@ -239,6 +241,24 @@ Deletion and ingestion retries are available through the API documentation.
 The answer endpoint works in production without enabling the debug retrieval route.
 Streaming chat and conversation history are not implemented.
 
+### Find papers on arXiv
+
+Tick **Also find papers on arXiv for this question** and click **Find papers on
+arXiv**. The app's model picks the question's key terms (with synonyms), arXiv is
+searched with all of them, and the least important term is dropped and the search
+repeated until ten papers are close matches by meaning (at most five searches; the
+core term is never dropped). Up to 30 papers are listed, best match first: ten at
+first, the rest behind **Show more**, with weak matches marked. Licences are read from
+each paper's arXiv page as the list is shown. Tick papers and click **Load … and
+answer**: they are downloaded, indexed like uploads, selected and used for the answer.
+
+Requests to arxiv.org go one at a time, 3 seconds apart, as arXiv asks. On the public
+demo only openly licensed papers can be loaded, at most 5 at a time and 2 request
+units each; visitor-loaded papers unused for 14 days, or beyond 100, are removed. Set
+`ARXIV_FINDER_ENABLED=false` to turn the finder off. `ARXIV_MIN_SCORE` sets the
+close-match score; the right value depends on the embedding model, so check it
+against the scores the list shows.
+
 ## Manual development setup
 
 ```bash
@@ -285,6 +305,9 @@ POST /api/v1/debug/retrieval  Inspect retrieval (development or explicit local o
 POST /api/v1/feedback         Rate an answer, a statement or a comparison cell
 GET /api/v1/metrics/requests  Recent requests: time per stage, tokens, cost, feedback
 GET /api/v1/metrics/summary   Per route: count, errors, p50/p95 latency, tokens, cost
+POST /api/v1/arxiv/search     arXiv papers for a question, ranked by meaning
+GET /api/v1/arxiv/licence/{id} Licence of a paper the finder offered
+POST /api/v1/arxiv/load       Download chosen arXiv papers into the library
 ```
 
 With `AGENT_ENABLED=true` (see [Agentic comparison and literature review](#agentic-comparison-and-literature-review)):
