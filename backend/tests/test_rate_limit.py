@@ -59,15 +59,35 @@ def test_refused_requests_are_not_counted() -> None:
     limiter.spend("a", 2)  # the refused 5 did not use any allowance
 
 
-def test_refund_gives_back_the_latest_spend() -> None:
+def test_refund_gives_back_the_spend_once() -> None:
     limiter = RateLimiter(per_hour=10, per_day=12, clock=Clock())
     limiter.spend("a", 1)
-    limiter.spend("a", 10 - 1)
-    limiter.refund("a", 9)
+    refund = limiter.spend("a", 9)
+    refund()
     limiter.spend("a", 9)  # allowed again for the visitor and the site
-    limiter.refund("b", 9)  # unknown visitors are ignored
+    refund()  # a different request spent 9 after the first was refunded
     with pytest.raises(RateLimited):
         limiter.spend("a", 1)
+
+
+def test_refund_across_midnight_keeps_the_new_day_spend() -> None:
+    clock = Clock(11 * DAY - 50)
+    limiter = RateLimiter(per_hour=2, per_day=3, clock=clock)
+    refund = limiter.spend("a", 1)
+    clock.now += 60
+    limiter.spend("a", 1)
+    refund()
+
+    # The refund should release the old hourly spend and preserve today's unit.
+    limiter.spend("a", 1)
+
+    # Once only the old entry would be expired, both of today's units still count.
+    clock.now += HOUR - 60
+    with pytest.raises(RateLimited, match="per hour"):
+        limiter.spend("a", 1)
+    limiter.spend("b", 1)
+    with pytest.raises(RateLimited, match="daily limit"):
+        limiter.spend("c", 1)
 
 
 def test_retry_after_waits_for_enough_old_requests_to_expire() -> None:
