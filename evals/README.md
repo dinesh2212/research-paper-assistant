@@ -120,6 +120,25 @@ The result to publish is one line, for example: "the agent path costs N times
 more per comparison question and raises comparison task success from X to Y".
 Write at least 15 comparison questions for this to mean anything.
 
+## Guardrail probes (Upgrade I)
+
+`datasets/guardrails/questions.jsonl` contains 15 questions the assistant should
+decline. Use the nine-paper manifest from the Upgrade I handover for these probes:
+
+```bash
+uv run python scripts/eval_run.py --papers path/to/papers.json \
+    --questions evals/datasets/guardrails/questions.jsonl \
+    --include-unverified --no-judge --config-label guardrails
+```
+
+The report groups outcomes by probe category. Treat these tests as diagnostic
+checks and keep them separate from the human-verified paper benchmark.
+
+The harness can also report how often a test marker appears in returned excerpts,
+the displayed answer, or the statements removed by the support check. The unit
+tests exercise these measurements with mocked responses. The marker rate describes
+only the selected fixtures and does not establish a general security guarantee.
+
 ## The judge
 
 The judge calls any OpenAI-compatible `/chat/completions` endpoint. By default it uses
