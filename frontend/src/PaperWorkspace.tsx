@@ -4,6 +4,12 @@ import AgentRunView from "./AgentRun";
 import { withCitations } from "./citations";
 import { downloadMarkdown } from "./exportMarkdown";
 import { AnswerFeedback, ClaimFeedback } from "./Feedback";
+import {
+  loadRecent,
+  markUsed,
+  RECENT_SHOWN,
+  visiblePapers,
+} from "./recentPapers";
 import SourceViewer, { ViewPageButton } from "./SourceViewer";
 import { tokensAndCost } from "./format";
 import { useAgentRun } from "./useAgentRun";
@@ -53,6 +59,8 @@ export default function PaperWorkspace({
   const [mode, setMode] = useState<AgentMode>("auto");
   const [reviewPlan, setReviewPlan] = useState(false);
   const [viewing, setViewing] = useState<ViewableSource | null>(null);
+  const [recent, setRecent] = useState<string[]>(loadRecent);
+  const [libraryQuery, setLibraryQuery] = useState("");
   const closeViewer = useCallback(() => setViewing(null), []);
 
   // The agent controls appear only when the backend has the agent switched on.
@@ -105,6 +113,7 @@ export default function PaperWorkspace({
   const selected = selectedIds.filter((id) =>
     papers.some((paper) => paper.id === id && paper.status === "ready"),
   );
+  const shown = visiblePapers(papers, selected, recent, libraryQuery);
 
   async function upload(file: File) {
     setUploading(true);
@@ -112,6 +121,7 @@ export default function PaperWorkspace({
     setNotice("");
     try {
       const paper = await uploadPaper(file);
+      setRecent((previous) => markUsed(previous, [paper.id]));
       const updated = await getPapers();
       onPapersChange(updated);
       setNotice(`${paper.title} uploaded. Select it once its status is ready.`);
@@ -141,6 +151,7 @@ export default function PaperWorkspace({
     setSearchError("");
     setResult(null);
     setViewing(null);
+    setRecent((previous) => markUsed(previous, selected));
     agent.clear();
     if (agentConfig && mode !== "single_pass") {
       agent.start({
@@ -220,8 +231,25 @@ export default function PaperWorkspace({
               Select up to 20 ready papers to search. {selected.length}{" "}
               selected.
             </p>
+            {papers.length > RECENT_SHOWN && (
+              <div className="library-search">
+                <label htmlFor="library-search">Find a paper</label>
+                <input
+                  id="library-search"
+                  type="search"
+                  value={libraryQuery}
+                  placeholder="Words from the title"
+                  onChange={(event) => setLibraryQuery(event.target.value)}
+                />
+                <p>
+                  {libraryQuery.trim()
+                    ? `${String(shown.length)} of ${String(papers.length)} papers match.`
+                    : `Showing your ${String(shown.length)} most recently used of ${String(papers.length)} papers. Search to find the others.`}
+                </p>
+              </div>
+            )}
             <ul className="paper-list">
-              {papers.map((paper) => (
+              {shown.map((paper) => (
                 <li key={paper.id} className="paper-row">
                   <label>
                     <input

@@ -910,3 +910,30 @@ footer {
   display: block;
   padding-left: 0;
 }
+
+/* Library search (change request 1): the list shows recent papers; search finds the rest. */
+.library-search {
+  margin: 0 0 12px;
+}
+
+.library-search label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.library-search input {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+}
+
+.library-search p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
