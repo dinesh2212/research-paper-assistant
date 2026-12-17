@@ -25,6 +25,7 @@ from research_paper_assistant.services.arxiv import (
     is_redistributable,
     parse_feed,
     tidy_terms,
+    title_query,
 )
 from research_paper_assistant.services.papers import PaperService
 
@@ -273,6 +274,32 @@ async def test_the_list_is_capped_and_the_model_failing_falls_back_to_words() ->
     result = await finder(stub, StubWriter(JudgeError("bad reply"))).find(QUESTION, {})
     assert len(result.offered) == 5
     assert result.terms == fallback_terms(QUESTION)
+
+
+async def test_a_typed_title_is_looked_up_and_listed_first() -> None:
+    title = "Graph Agent: A Survey"
+    exact = Candidate("2401.00050", title, "unrelated words", ("A",), "2024", "cs.CL")
+    close = [paper(f"2401.0000{n}", "graph agent survey retrieval") for n in range(3)]
+
+    class TitleArxiv(StubArxiv):
+        async def search(self, query: str, max_results: int) -> list[Candidate]:
+            if query == 'ti:"Graph Agent A Survey"':
+                self.queries.append(query)
+                return [exact]
+            return await super().search(query, max_results)
+
+    stub = TitleArxiv({1: close, 2: close, 3: close})
+    result = await finder(stub, StubWriter(TERMS)).find(title, {})
+    assert stub.queries[0] == 'ti:"Graph Agent A Survey"'
+    assert result.offered[0].arxiv_id == "2401.00050"
+    # The title lookup is not one of the key-term rounds.
+    assert result.rounds[0].terms == [term.phrase for term in TERMS]
+
+
+def test_questions_and_short_topics_are_not_looked_up_as_titles() -> None:
+    assert title_query(QUESTION) is None
+    assert title_query("graph rag") is None
+    assert title_query('Self-RAG: "Learning" to Retrieve') == 'ti:"Self-RAG Learning to Retrieve"'
 
 
 # Loading into the library

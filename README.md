@@ -152,7 +152,7 @@ The frontend provides:
 - PDF upload with automatic ingestion-status updates and failure explanations
 - explicit selection of up to 20 ready papers and a question form
 - a short library list (the ten most recently used papers) with a title search for the rest
-- an arXiv paper finder that suggests papers for a question and loads the ones you choose
+- an arXiv paper finder that suggests papers for a topic or title and loads the ones you choose
 - generated answers with numbered citations and insufficient-evidence handling
 - feedback on each answer, statement and comparison cell, with time, tokens and cost
 - retrieved source excerpts with paper titles and physical PDF page numbers
@@ -243,14 +243,16 @@ Streaming chat and conversation history are not implemented.
 
 ### Find papers on arXiv
 
-Tick **Also find papers on arXiv for this question** and click **Find papers on
-arXiv**. The app's model picks the question's key terms (with synonyms), arXiv is
+In the paper library, type topic words or a paper's title under **Find papers on
+arXiv** and click **Search arXiv**. Text that could be a title is first looked up as
+one. The app's model then picks the text's key terms (with synonyms), arXiv is
 searched with all of them, and the least important term is dropped and the search
 repeated until ten papers are close matches by meaning (at most five searches; the
 core term is never dropped). Up to 30 papers are listed, best match first: ten at
 first, the rest behind **Show more**, with weak matches marked. Licences are read from
-each paper's arXiv page as the list is shown. Tick papers and click **Load … and
-answer**: they are downloaded, indexed like uploads, selected and used for the answer.
+each paper's arXiv page as the list is shown. Tick papers and click **Load**:
+they are downloaded, indexed like uploads and ticked in your library, ready for your
+question.
 
 Requests to arxiv.org go one at a time, 3 seconds apart, as arXiv asks. On the public
 demo only openly licensed papers can be loaded, at most 5 at a time and 2 request

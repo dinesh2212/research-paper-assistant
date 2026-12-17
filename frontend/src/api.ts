@@ -465,11 +465,11 @@ export interface LoadResult {
   licence: string;
 }
 
-export function findOnArxiv(question: string): Promise<FinderResponse> {
+export function findOnArxiv(text: string): Promise<FinderResponse> {
   return requestJson<FinderResponse>("/api/v1/arxiv/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question: text }),
   });
 }
 

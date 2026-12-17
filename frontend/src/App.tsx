@@ -105,7 +105,8 @@ function App() {
           </span>
           <span>
             Research Paper
-            <strong>Assistant</strong>
+            <br />
+            Assistant
           </span>
         </a>
         <span className="local-badge">
@@ -117,9 +118,7 @@ function App() {
       <section className="hero" id="top">
         <div className="eyebrow">Citation-grounded research</div>
         <h1>
-          Ask your papers.
-          <br />
-          Find the evidence.
+          <em>Ask your papers.</em> <span>Find the evidence.</span>
         </h1>
         <p>
           {demo

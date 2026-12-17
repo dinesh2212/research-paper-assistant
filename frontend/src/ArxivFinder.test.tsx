@@ -132,6 +132,16 @@ function backend({ demo = false } = {}) {
   return calls;
 }
 
+/** Type in the arXiv box and search once the backend is ready. */
+async function searchArxiv(text: string) {
+  fireEvent.change(await screen.findByLabelText("Find papers on arXiv"), {
+    target: { value: text },
+  });
+  const button = screen.getByRole("button", { name: "Search arXiv" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
@@ -151,24 +161,16 @@ describe("arXiv finder", () => {
     expect(authors(["A", "B", "C", "D"])).toBe("A, B, C et al.");
   });
 
-  it("finds papers, loads the chosen ones and answers with them", async () => {
+  it("searches with its own box, then adds and ticks the chosen papers", async () => {
     const calls = backend();
     render(<App />);
-    fireEvent.change(await screen.findByLabelText("Your question"), {
-      target: { value: "When should RAG retrieve?" },
-    });
-    fireEvent.click(
-      await screen.findByRole("checkbox", {
-        name: /Also find papers on arXiv/,
-      }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Find papers on arXiv" }),
-    );
+    await searchArxiv("adaptive retrieval");
 
     const list = await screen.findByRole("region", {
       name: "Papers found on arXiv",
     });
+    const searched = calls.find((call) => call.url === "/api/v1/arxiv/search");
+    expect(searched?.body).toEqual({ question: "adaptive retrieval" });
     expect(list).toHaveTextContent("2 searches, dropping the least important");
     expect(
       screen.getAllByRole("link", { name: /Adaptive retrieval paper/ }),
@@ -187,40 +189,68 @@ describe("arXiv finder", () => {
       screen.getByRole("checkbox", { name: "Adaptive retrieval paper 2" }),
     );
     fireEvent.click(within(list).getByRole("checkbox", { name: "Self-RAG" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Load 2 papers and answer" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Load 2 papers" }));
 
     expect(
-      await screen.findByText("Adaptively.", { exact: false }),
+      await screen.findByText(/3 papers from the arXiv search ticked/),
     ).toBeInTheDocument();
     const load = calls.find((call) => call.url === "/api/v1/arxiv/load");
     expect(load?.body).toEqual({ arxiv_ids: ["2401.00000", "2401.00002"] });
+    for (const name of ["2401.00000", "2401.00002", "Self-RAG"])
+      expect(screen.getByRole("checkbox", { name })).toBeChecked();
+    // Loading does not answer anything; the question is asked separately.
+    expect(calls.some((call) => call.url === "/api/v1/answers")).toBe(false);
+
+    fireEvent.change(screen.getByLabelText("Your question"), {
+      target: { value: "When should RAG retrieve?" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Get answer" }));
+    expect(
+      await screen.findByText("Adaptively.", { exact: false }),
+    ).toBeInTheDocument();
     const asked = calls.find((call) => call.url === "/api/v1/answers");
     expect(asked?.body).toMatchObject({
       paper_ids: ["paper-2401.00000", "paper-2401.00002", "self-rag"],
     });
-    await waitFor(() =>
-      expect(
-        screen.getByRole("checkbox", { name: "2401.00000" }),
-      ).toBeChecked(),
+  });
+
+  it("keeps papers ticked earlier and leaves the question alone", async () => {
+    backend();
+    render(<App />);
+    const question = await screen.findByLabelText("Your question");
+    fireEvent.change(question, { target: { value: "My question" } });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Self-RAG" }));
+    await searchArxiv("adaptive retrieval");
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Adaptive retrieval paper 0",
+      }),
     );
+    fireEvent.click(screen.getByRole("button", { name: "Load 1 paper" }));
+    expect(
+      await screen.findByRole("checkbox", { name: "2401.00000" }),
+    ).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Self-RAG" })).toBeChecked();
+    expect(question).toHaveValue("My question");
+  });
+
+  it("closes the list without loading anything", async () => {
+    const calls = backend();
+    render(<App />);
+    await searchArxiv("adaptive retrieval");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Close the list" }),
+    );
+    expect(
+      screen.queryByRole("region", { name: "Papers found on arXiv" }),
+    ).not.toBeInTheDocument();
+    expect(calls.some((call) => call.url === "/api/v1/arxiv/load")).toBe(false);
   });
 
   it("on the demo, papers whose licence forbids sharing cannot be ticked", async () => {
     backend({ demo: true });
     render(<App />);
-    fireEvent.change(await screen.findByLabelText("Your question"), {
-      target: { value: "When should RAG retrieve?" },
-    });
-    fireEvent.click(
-      await screen.findByRole("checkbox", {
-        name: /Also find papers on arXiv/,
-      }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Find papers on arXiv" }),
-    );
+    await searchArxiv("adaptive retrieval");
     expect(
       await screen.findByText(/loads only papers whose licence allows sharing/),
     ).toBeInTheDocument();

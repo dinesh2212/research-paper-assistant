@@ -11,19 +11,19 @@ import { authors, FIRST_SHOWN, licenceLabel } from "./arxivFormat";
 interface Props {
   result: FinderResponse;
   busy: boolean;
-  /** Papers already selected for the question, which count towards the 20. */
+  /** Papers already ticked in the library, which count towards the 20. */
   selectedCount: number;
   onLoad: (arxivIds: string[], libraryIds: string[]) => void;
-  onSkip: () => void;
+  onClose: () => void;
 }
 
-/** The arXiv papers found for a question: tick the ones to load, then answer. */
+/** The arXiv papers a search found: tick the ones to add to the library. */
 export default function ArxivFinder({
   result,
   busy,
   selectedCount,
   onLoad,
-  onSkip,
+  onClose,
 }: Props) {
   const [chosen, setChosen] = useState<string[]>([]);
   const [fromLibrary, setFromLibrary] = useState<string[]>([]);
@@ -74,7 +74,7 @@ export default function ArxivFinder({
   const used = result.rounds[rounds - 1]?.terms ?? [];
   return (
     <section className="arxiv-finder" aria-label="Papers found on arXiv">
-      <h3>Papers on arXiv for your question</h3>
+      <h3>Papers found on arXiv</h3>
       <p className="finder-terms">
         Searched for {used.map((term) => `“${term}”`).join(" + ")}
         {rounds > 1
@@ -186,16 +186,16 @@ export default function ArxivFinder({
           onClick={() => onLoad(chosen, fromLibrary)}
         >
           {chosen.length > 0
-            ? `Load ${String(chosen.length)} ${chosen.length === 1 ? "paper" : "papers"} and answer`
-            : "Answer with these papers"}
+            ? `Load ${String(chosen.length)} ${chosen.length === 1 ? "paper" : "papers"}`
+            : "Select these papers"}
         </button>
         <button
           type="button"
           className="refresh-button"
-          disabled={busy || selectedCount === 0}
-          onClick={onSkip}
+          disabled={busy}
+          onClick={onClose}
         >
-          Answer without arXiv papers
+          Close the list
         </button>
         <span>
           {chosen.length} of up to {Math.max(room, 0)} chosen.

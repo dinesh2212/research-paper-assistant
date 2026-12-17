@@ -18,6 +18,7 @@
   --green: #315b45;
   --green-light: #d9e5d9;
   --rust: #a45135;
+  --link: #0b5cff;
 }
 
 * {
@@ -73,20 +74,16 @@ textarea:focus-visible {
   align-items: center;
   color: var(--ink);
   text-decoration: none;
-  font-size: 0.82rem;
+  font-size: 1rem;
+  font-weight: 700;
   line-height: 1.15;
   letter-spacing: 0.02em;
 }
 
-.brand strong {
-  display: block;
-  font-weight: 600;
-}
-
 .brand-mark {
   display: grid;
-  width: 37px;
-  height: 42px;
+  width: 42px;
+  height: 48px;
   place-items: center;
   color: var(--paper);
   background: var(--green);
@@ -95,7 +92,7 @@ textarea:focus-visible {
     Baskerville,
     "Times New Roman",
     serif;
-  font-size: 1.45rem;
+  font-size: 1.65rem;
   clip-path: polygon(0 0, 74% 0, 100% 22%, 100% 100%, 0 100%);
 }
 
@@ -149,22 +146,22 @@ textarea:focus-visible {
   letter-spacing: 0.16em;
 }
 
+.eyebrow {
+  font-size: 0.88rem;
+}
+
 .hero h1 {
-  max-width: 780px;
   margin: 18px 0 20px;
   font-family:
     Iowan Old Style,
     Baskerville,
     Georgia,
     serif;
-  font-size: clamp(2.75rem, 6vw, 4.5rem);
+  font-size: clamp(2.0625rem, 4.5vw, 3.375rem);
   font-weight: 400;
-  line-height: 0.91;
+  line-height: 1;
   letter-spacing: -0.045em;
-}
-
-.hero h1::first-line {
-  font-style: italic;
+  white-space: nowrap;
 }
 
 .hero p {
@@ -181,7 +178,7 @@ textarea:focus-visible {
   align-items: center;
   margin-top: 34px;
   color: #858980;
-  font-size: 0.77rem;
+  font-size: 0.95rem;
 }
 
 .primary-button,
@@ -206,7 +203,7 @@ textarea:focus-visible {
 
 .workspace-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.65fr);
+  grid-template-columns: minmax(0, 1fr) 210px;
   gap: 18px;
   padding-bottom: 72px;
   align-items: start;
@@ -333,6 +330,10 @@ textarea:focus-visible {
   font-size: 0.85rem;
 }
 
+.source-heading strong {
+  font-size: calc(0.85rem + 2pt);
+}
+
 .source-heading span {
   color: var(--green);
 }
@@ -341,7 +342,7 @@ textarea:focus-visible {
   margin: 16px 0 0;
   white-space: pre-wrap;
   line-height: 1.75;
-  font-size: 0.92rem;
+  font-size: calc(0.92rem - 1pt);
 }
 
 .panel {
@@ -565,7 +566,13 @@ footer {
   }
 
   .hero h1 {
-    font-size: clamp(3rem, 15vw, 5rem);
+    font-size: clamp(2.25rem, 11.25vw, 3.75rem);
+    white-space: normal;
+  }
+
+  .hero h1 em,
+  .hero h1 span {
+    display: block;
   }
 
   .hero-actions,
@@ -581,6 +588,41 @@ footer {
   .panel {
     min-height: 330px;
     padding: 24px;
+  }
+}
+
+/* Beside the library the status box is as narrow as its text allows. */
+@media (min-width: 781px) {
+  .status-panel {
+    min-height: 0;
+    padding: 18px 14px;
+  }
+
+  .status-panel .panel-heading {
+    padding-bottom: 14px;
+  }
+
+  .status-panel .panel-heading h2 {
+    font-size: 1.2rem;
+    white-space: nowrap;
+  }
+
+  .status-panel .refresh-button {
+    padding: 0;
+  }
+
+  .status-panel .overall-status {
+    gap: 12px;
+    margin: 14px 0 6px;
+    padding: 12px;
+  }
+
+  .status-panel .status-light {
+    flex-shrink: 0;
+  }
+
+  .status-panel .service-list li {
+    min-height: 40px;
   }
 }
 
@@ -636,14 +678,15 @@ footer {
 }
 
 .citation-link {
-  color: var(--green);
+  color: var(--link);
   font-weight: 600;
-  text-decoration: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .citation-link:hover,
 .citation-link:focus-visible {
-  text-decoration: underline;
+  text-decoration-thickness: 2px;
 }
 
 /* Let wide comparison tables scroll inside the panel instead of widening the page. */
@@ -908,7 +951,15 @@ footer {
 
 .export-button {
   display: block;
-  padding-left: 0;
+  margin: 14px 0;
+  padding: 9px 16px;
+  border: 1px solid var(--green);
+  background: #fff;
+  font-size: 0.92rem;
+}
+
+.export-button:hover {
+  background: var(--green-light);
 }
 
 /* Library search (change request 1): the list shows recent papers; search finds the rest. */
@@ -938,28 +989,32 @@ footer {
   font-size: 0.8rem;
 }
 
-/* arXiv finder (change request 2). */
-.arxiv-option {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  margin: 12px 0 0;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  background: var(--paper);
+/* arXiv finder: its own search box under "Find a paper". */
+.arxiv-search {
+  margin-top: 18px;
 }
 
-.arxiv-option small {
-  flex-basis: 100%;
-  padding-left: 24px;
-  color: var(--muted);
+.arxiv-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.arxiv-search-row input {
+  flex: 1 1 240px;
+  width: auto;
+  min-width: 0;
+}
+
+.arxiv-search-row .primary-button {
+  padding: 9px 18px;
 }
 
 .arxiv-finder {
-  margin-top: 22px;
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
+  margin: 18px 0;
+  padding: 18px;
+  border: 1px solid var(--line);
+  background: var(--paper);
 }
 
 .arxiv-finder h3 {
@@ -1000,6 +1055,7 @@ footer {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 10px;
+  align-items: start;
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
 }
