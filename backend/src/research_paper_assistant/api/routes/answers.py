@@ -5,6 +5,7 @@ from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from research_paper_assistant.api.rate_limit import limited
 from research_paper_assistant.observability.service import (
     Observability,
     Outcome,
@@ -48,7 +49,7 @@ def source_snapshot(response: AnswerResponse) -> list[dict[str, object]]:
     ]
 
 
-@router.post("", response_model=AnswerResponse)
+@router.post("", response_model=AnswerResponse, dependencies=[Depends(limited)])
 async def answer(
     request: RetrievalRequest,
     service: Annotated[AnswerService, Depends(get_answer_service)],

@@ -18,7 +18,7 @@ from research_paper_assistant.services.extraction import (
     TextChunk,
     extract_pages,
 )
-from research_paper_assistant.services.indexing import IndexingError, OllamaEmbedder, QdrantStore
+from research_paper_assistant.services.indexing import Embedder, IndexingError, QdrantStore
 from research_paper_assistant.services.papers import PaperNotFoundError, PaperService
 from research_paper_assistant.services.sections import chunk_document, detect_headings
 from research_paper_assistant.services.tokens import load_tokenizer
@@ -31,7 +31,7 @@ class IngestionWorker:
         self,
         database: Database,
         papers: PaperService,
-        embedder: OllamaEmbedder,
+        embedder: Embedder,
         vectors: QdrantStore,
         settings: Settings,
     ) -> None:

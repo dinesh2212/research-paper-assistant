@@ -4,14 +4,18 @@
 
 Ask questions across your own research papers and get answers in which every
 statement cites the page it came from, or an explicit "not enough evidence"
-when the papers don't support an answer. Everything runs locally: papers,
-embeddings and the language model stay on your machine.
+when the papers don't support an answer. By default everything runs locally:
+papers, embeddings and the language model stay on your machine. A hosted mode runs
+the same app as a free public demo on AWS ([how](#public-demo-on-aws)).
+
+**Live demo:** <!-- add https://<name>.duckdns.org once deployed --> not deployed yet.
 
 <!-- Demo: add docs/demo.gif here (upload a paper, ask a question, open a cited page). -->
 
 **Stack:** Python 3.12 · FastAPI · SQLAlchemy + SQLite · PyMuPDF · Qdrant ·
 Ollama (`gemma4:12b` for answers, `qwen3-embedding:0.6b` for embeddings) ·
-LangChain · React + strict TypeScript (Vite) · Docker Compose · Nginx
+LangChain · React + strict TypeScript (Vite) · Docker Compose · Nginx ·
+public demo: AWS EC2 (Graviton), Caddy (HTTPS), Gemini API (free tier)
 
 ## Results so far
 
@@ -20,7 +24,7 @@ LangChain · React + strict TypeScript (Vite) · Docker Compose · Nginx
 | Retrieval top-1 accuracy | 9/9 (100%) | Synthetic smoke baseline: 3 PDFs, 9 labelled pages ([details](evals/RETRIEVAL_BASELINE_RESULTS.md)) |
 | Retrieval hit-at-3 | 9/9 (100%) | Same baseline |
 | Excerpt-to-page match | 9/9 | Every returned excerpt matched its cited page |
-| Backend tests | 259 passing on Python 3.14 (2026-12-01) | Validation, evaluation metrics, hybrid retrieval, token budgets, retries and concurrent deletion |
+| Backend tests | 326 passing on Python 3.14 (2026-12-02) | Validation, evaluation metrics, hybrid retrieval, token budgets, retries, concurrent deletion, hosted models, demo mode and rate limits |
 
 These numbers verify that the pipeline works end to end. They aren't a benchmark
 of answer quality on real papers; that evaluation is the next item on the roadmap.
@@ -82,7 +86,8 @@ flowchart LR
   embeddings are checked for count, dimension and finite non-zero values, and
   retrieved payloads are integrity-checked before use.
 - **Local-first by design.** Unpublished papers never leave the machine; the
-  models run in Ollama on the host GPU.
+  models run in Ollama on the host GPU. The hosted mode exists only for the public
+  demo, whose library is openly licensed arXiv papers, so nothing private is sent.
 
 ## Limitations and roadmap
 
@@ -95,6 +100,8 @@ Current limitations:
 - No OCR: scanned PDFs are rejected; figures and tables aren't interpreted.
 - No streaming answers or conversation history.
 - The packaged setup assumes Linux with Docker host networking and a local GPU.
+- The public demo runs on the AWS Free plan, which closes after 6 months, and on
+  Gemini's free tier, whose limits Google can change.
 
 Planned next:
 
@@ -108,10 +115,12 @@ Planned next:
 5. Tracing with latency and cost per query, and user feedback that feeds the
    evaluation set: built (optional Langfuse tracing; records and feedback are
    always stored locally).
+6. A public demo on AWS with hosted models, a fixed openly licensed library and
+   request limits: built ([deploy guide](docs/DEPLOY_AWS.md)), not deployed yet.
 
 The project's starting plan is in [`docs/original-plan.pdf`](docs/original-plan.pdf).
-It predates the build: cloud options it mentions, such as AWS and S3, aren't
-implemented.
+It predates the build: of the cloud options it mentions, AWS is used (one EC2
+server); S3 isn't, because the demo's few papers fit on the server's disk.
 
 ## Feature list
 
@@ -262,7 +271,8 @@ requests to the backend at `http://127.0.0.1:8000`.
 ```text
 GET /                         Application metadata
 GET /api/v1/health/live       Process liveness
-GET /api/v1/health/ready      SQLite, Qdrant, and Ollama readiness
+GET /api/v1/health/ready      SQLite, Qdrant, and Ollama (or hosted model API) readiness
+GET /api/v1/config            Local workspace or public demo, and the answer model
 GET /api/v1/papers            Current paper library
 POST /api/v1/papers           Upload one PDF as multipart field `file`
 GET /api/v1/papers/{id}       Paper metadata and ingestion state
@@ -718,3 +728,24 @@ On Windows, use the full path to `uv.exe` (for example
 `http://127.0.0.1:8765/mcp`. With `MCP_AUTH_TOKEN` set, every request must send
 `Authorization: Bearer <token>`; the server refuses to listen beyond this computer
 without one. Proper sign-in for a hosted deployment comes with the cloud mode.
+
+## Public demo on AWS
+
+The same code runs as a public demo when three groups of settings are on
+(template: [`deploy/env.prod.example`](deploy/env.prod.example)):
+
+| Setting | What it does |
+| --- | --- |
+| `MODEL_PROVIDER=openai` with `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_GENERATION_MODEL`, `OPENAI_EMBEDDING_MODEL` | Answers and embeddings come from any OpenAI-compatible API (the demo uses Google Gemini's free tier). The agent reuses these unless `AGENT_*` overrides them. Answers can run in parallel (`OPENAI_MAX_CONCURRENCY`). |
+| `DEMO_MODE=true`, `ADMIN_TOKEN` | Visitors can read the library and ask questions, but uploads, retries, deletes and the request history answer 403. Requests with `Authorization: Bearer <ADMIN_TOKEN>` can still manage the library. The web app hides the upload box and says that questions go to a hosted model. |
+| `RATE_LIMIT_ENABLED=true` | At most `RATE_LIMIT_PER_HOUR` request units per visitor in any rolling hour and `RATE_LIMIT_PER_DAY` for the whole site; an answer or search is 1 unit, an agent run `RATE_LIMIT_AGENT_COST`. Over the limit, the API answers 429 with `Retry-After`. |
+
+The demo library is loaded by `python -m research_paper_assistant.demo_library`,
+which reads each paper's licence on arXiv and loads only CC BY, CC BY-SA and CC0
+papers, because the demo shows their text to anyone.
+
+Deployment uses [`compose.prod.yaml`](compose.prod.yaml) on one EC2 t4g.medium
+(Arm) server: Caddy gets the HTTPS certificate for a free DuckDNS name and forwards
+to the web app, and the server redeploys itself when the deploy branch has a new
+commit whose GitHub checks all passed, so GitHub needs no SSH access. Step-by-step
+setup is in [`docs/DEPLOY_AWS.md`](docs/DEPLOY_AWS.md).

@@ -34,6 +34,22 @@ class Settings(BaseSettings):
     generation_timeout_seconds: float = Field(default=120, gt=0, le=600)
     generation_context_tokens: int = Field(default=16384, ge=4096)
     ollama_embedding_model: str = "qwen3-embedding:0.6b"
+
+    # Hosted models (Upgrade H). "ollama" keeps everything on this machine;
+    # "openai" sends answers and embeddings to any OpenAI-compatible API (for
+    # example Google Gemini). A different embedding model needs its own
+    # QDRANT_COLLECTION and EMBEDDING_DIMENSIONS.
+    model_provider: Literal["ollama", "openai"] = "ollama"
+    openai_base_url: str = ""
+    openai_api_key: SecretStr | None = Field(default=None, repr=False)
+    openai_generation_model: str = ""
+    openai_embedding_model: str = ""
+    # Ask the API for EMBEDDING_DIMENSIONS-sized vectors; leave off if it rejects this.
+    openai_send_dimensions: bool = False
+    openai_structured_output: Literal["json_schema", "json_mode"] = "json_schema"
+    # Answers generated at once; a hosted API does not need the local one-at-a-time lock.
+    openai_max_concurrency: int = Field(default=4, ge=1, le=64)
+
     embedding_dimensions: int = Field(default=1024, ge=1)
     embedding_batch_size: int = Field(default=16, ge=1, le=128)
     indexing_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
@@ -96,6 +112,20 @@ class Settings(BaseSettings):
     estimate_label: str = ""
     estimate_input_per_mtok: float | None = Field(default=None, ge=0)
     estimate_output_per_mtok: float | None = Field(default=None, ge=0)
+    # Public demo (Upgrade H). Visitors can ask questions over a fixed library but
+    # cannot upload, retry, delete or list other visitors' requests. Those stay
+    # available to requests carrying "Authorization: Bearer <ADMIN_TOKEN>"; with no
+    # token set they are off entirely.
+    demo_mode: bool = False
+    admin_token: SecretStr | None = Field(default=None, repr=False)
+    # Request limits; see api/rate_limit.py. An answer or search costs 1 unit.
+    rate_limit_enabled: bool = False
+    rate_limit_per_hour: int = Field(default=20, ge=1)
+    rate_limit_per_day: int = Field(default=300, ge=1)
+    rate_limit_agent_cost: int = Field(default=10, ge=1)
+    # Proxies in front of the API that append to X-Forwarded-For (0: use the peer).
+    forwarded_hops: int = Field(default=0, ge=0, le=5)
+
     log_format: Literal["text", "json"] = "text"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
@@ -106,6 +136,42 @@ class Settings(BaseSettings):
     @property
     def agent_resolved_model(self) -> str:
         return self.agent_model or self.ollama_generation_model
+
+    @property
+    def hosted_models(self) -> bool:
+        return self.model_provider == "openai"
+
+    @property
+    def generation_model(self) -> str:
+        return self.openai_generation_model if self.hosted_models else self.ollama_generation_model
+
+    @property
+    def embedding_model(self) -> str:
+        return self.openai_embedding_model if self.hosted_models else self.ollama_embedding_model
+
+    @model_validator(mode="after")
+    def validate_hosted_models(self) -> Self:
+        if not self.hosted_models:
+            return self
+        missing = [
+            name
+            for name, value in (
+                ("OPENAI_BASE_URL", self.openai_base_url),
+                ("OPENAI_GENERATION_MODEL", self.openai_generation_model),
+                ("OPENAI_EMBEDDING_MODEL", self.openai_embedding_model),
+            )
+            if not value
+        ]
+        if missing:
+            raise ValueError(f"MODEL_PROVIDER=openai requires {', '.join(missing)}")
+        # An agent on the same hosted API needs no second copy of its settings.
+        if self.agent_provider == "openai":
+            self.agent_base_url = self.agent_base_url or self.openai_base_url
+            self.agent_model = self.agent_model or self.openai_generation_model
+            self.agent_api_key = self.agent_api_key or self.openai_api_key
+            if "agent_structured_output" not in self.model_fields_set:
+                self.agent_structured_output = self.openai_structured_output
+        return self
 
     @model_validator(mode="after")
     def validate_agent_options(self) -> Self:

@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 
 from research_paper_assistant.api.dependencies import get_retrieval_service
+from research_paper_assistant.api.rate_limit import limited
 from research_paper_assistant.schemas.retrieval import RetrievalRequest, RetrievalResponse
 from research_paper_assistant.services.indexing import IndexingError
 from research_paper_assistant.services.papers import PaperNotFoundError, PaperStateError
@@ -15,7 +16,7 @@ router = APIRouter(prefix="/search", tags=["search"])
 logger = logging.getLogger(__name__)
 
 
-@router.post("", response_model=RetrievalResponse)
+@router.post("", response_model=RetrievalResponse, dependencies=[Depends(limited)])
 async def search(
     request: RetrievalRequest,
     service: Annotated[RetrievalService, Depends(get_retrieval_service)],

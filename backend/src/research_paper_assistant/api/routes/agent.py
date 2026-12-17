@@ -22,6 +22,7 @@ from research_paper_assistant.agent.service import (
     AgentRunStateError,
     AgentService,
 )
+from research_paper_assistant.api.rate_limit import agent_units, charge
 from research_paper_assistant.services.answers import GenerationError
 from research_paper_assistant.services.indexing import IndexingError
 from research_paper_assistant.services.papers import PaperNotFoundError, PaperStateError
@@ -89,7 +90,8 @@ async def agent_config(request: Request, service: Service) -> dict[str, object]:
 
 
 @router.post("/answers", response_model=AgentResponse)
-async def answer(request: AgentRequest, service: Service) -> AgentResponse:
+async def answer(request: AgentRequest, service: Service, http: Request) -> AgentResponse:
+    charge(http, agent_units(http, request.mode))
     try:
         return await service.run(request)
     except Exception as exc:
@@ -99,7 +101,10 @@ async def answer(request: AgentRequest, service: Service) -> AgentResponse:
 
 
 @router.post("/answers/stream")
-async def answer_stream(request: AgentRequest, service: Service) -> StreamingResponse:
+async def answer_stream(
+    request: AgentRequest, service: Service, http: Request
+) -> StreamingResponse:
+    charge(http, agent_units(http, request.mode))
     return sse(service.detached(service.stream(request)))
 
 

@@ -1,0 +1,19 @@
+# HTTPS for the public demo. Caddy gets and renews a Let's Encrypt certificate for
+# SITE_ADDRESS by itself; ports 80 and 443 must be open to the internet.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# The web app's Nginx serves the pages and forwards /api to the backend.
+	# flush_interval -1 passes agent progress events through as they happen.
+	reverse_proxy 127.0.0.1:5173 {
+		flush_interval -1
+	}
+}

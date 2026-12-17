@@ -719,3 +719,26 @@ async def test_verification_keeps_paper_attribution_when_hiding_titles() -> None
     assert excerpts[0].startswith("Source document P1:")
     assert "Recurrent QA reaches 91%" not in result.answer
     assert any("Recurrent QA reaches 91%" in claim for claim in result.unverified)
+
+
+async def test_agent_runs_cost_more_request_units_than_single_pass() -> None:
+    service, _ = make_service(standard_models())
+    body = REQUEST.model_dump(mode="json")
+    single = {**body, "mode": "single_pass"}
+    settings = Settings(
+        _env_file=None,
+        rate_limit_enabled=True,
+        rate_limit_per_hour=12,
+        rate_limit_agent_cost=10,
+    )
+    app = create_app(settings, agent_service=service)
+    # The fake single-pass path is not wired up here; only the limit decision matters.
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        assert (await client.post("/api/v1/agent/answers", json=body)).status_code == 200
+        assert (await client.post("/api/v1/agent/answers", json=single)).status_code != 429
+        assert (await client.post("/api/v1/agent/answers", json=single)).status_code != 429
+        refused = await client.post("/api/v1/agent/answers/stream", json=single)
+        assert refused.status_code == 429
+        again = await client.post("/api/v1/agent/answers", json=body)
+        assert again.status_code == 429 and "per hour" in again.json()["detail"]

@@ -28,6 +28,8 @@ describe("App", () => {
       .spyOn(globalThis, "fetch")
       .mockImplementation((input) => {
         // The agent is off in these tests: its config route is not mounted.
+        if (input === "/api/v1/config")
+          return Promise.resolve(json({ detail: "Not Found" }, 404));
         if (input === "/api/v1/agent/config")
           return Promise.resolve(json({ detail: "Not Found" }, 404));
         if (input === "/api/v1/health/ready")
@@ -109,6 +111,8 @@ describe("App", () => {
     let attempts = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       // The agent is off in these tests: its config route is not mounted.
+      if (input === "/api/v1/config")
+        return Promise.resolve(json({ detail: "Not Found" }, 404));
       if (input === "/api/v1/agent/config")
         return Promise.resolve(json({ detail: "Not Found" }, 404));
       if (input === "/api/v1/health/ready")
@@ -169,6 +173,8 @@ describe("App", () => {
       .spyOn(globalThis, "fetch")
       .mockImplementation((input, init) => {
         // The agent is off in these tests: its config route is not mounted.
+        if (input === "/api/v1/config")
+          return Promise.resolve(json({ detail: "Not Found" }, 404));
         if (input === "/api/v1/agent/config")
           return Promise.resolve(json({ detail: "Not Found" }, 404));
         if (input === "/api/v1/health/ready")
@@ -217,6 +223,8 @@ describe("App", () => {
   it("shows upload errors and ingestion failure details", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
       // The agent is off in these tests: its config route is not mounted.
+      if (input === "/api/v1/config")
+        return Promise.resolve(json({ detail: "Not Found" }, 404));
       if (input === "/api/v1/agent/config")
         return Promise.resolve(json({ detail: "Not Found" }, 404));
       if (input === "/api/v1/health/ready")
@@ -292,6 +300,7 @@ describe("App", () => {
       screen.getByRole("button", { name: "Try again" }),
     ).toBeInTheDocument();
 
-    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
+    // Readiness, papers and the deployment config.
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(3));
   });
 });

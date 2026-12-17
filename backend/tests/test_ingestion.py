@@ -337,7 +337,9 @@ async def test_restart_recovers_interrupted_jobs_without_duplicate_points(runtim
             second_started.set()
         return await original_handle(request)
 
-    runtime.worker.embedder.client = httpx.AsyncClient(transport=httpx.MockTransport(gate_second))
+    embedder = runtime.worker.embedder
+    assert isinstance(embedder, OllamaEmbedder)
+    embedder.client = httpx.AsyncClient(transport=httpx.MockTransport(gate_second))
     try:
         await runtime.worker.start()
         await asyncio.wait_for(second_started.wait(), timeout=3)
@@ -353,7 +355,7 @@ async def test_restart_recovers_interrupted_jobs_without_duplicate_points(runtim
         assert len(runtime.remote.points) == 2
     finally:
         await runtime.worker.stop()
-        await runtime.worker.embedder.client.aclose()
+        await embedder.client.aclose()
 
 
 async def test_delete_waits_for_indexing_and_leaves_no_orphan_points(runtime: Runtime) -> None:

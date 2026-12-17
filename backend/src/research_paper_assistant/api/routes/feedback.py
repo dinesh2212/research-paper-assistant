@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from research_paper_assistant.api.dependencies import require_library_admin
 from research_paper_assistant.api.routes.answers import get_observability
 from research_paper_assistant.observability.service import (
     FeedbackTargetError,
@@ -38,7 +39,11 @@ async def give_feedback(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/metrics/requests", response_model=list[RequestSummary])
+@router.get(
+    "/metrics/requests",
+    response_model=list[RequestSummary],
+    dependencies=[Depends(require_library_admin)],
+)
 async def recent_requests(
     observability: ObservabilityDep,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,

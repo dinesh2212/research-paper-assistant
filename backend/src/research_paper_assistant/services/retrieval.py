@@ -20,7 +20,7 @@ from research_paper_assistant.schemas.retrieval import (
     RetrievedSource,
     ScoredChunk,
 )
-from research_paper_assistant.services.indexing import IndexingError, OllamaEmbedder, QdrantStore
+from research_paper_assistant.services.indexing import Embedder, IndexingError, QdrantStore
 from research_paper_assistant.services.papers import PaperService, PaperStateError
 
 QUERY_INSTRUCTION = (
@@ -132,7 +132,7 @@ class RetrievalService:
     def __init__(
         self,
         papers: PaperService,
-        embedder: OllamaEmbedder,
+        embedder: Embedder,
         vectors: QdrantStore,
         timeout_seconds: float = 30,
         options: RetrievalOptions | None = None,

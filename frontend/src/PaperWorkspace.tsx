@@ -20,6 +20,8 @@ interface Props {
   papers: PaperSummary[];
   onPapersChange: (papers: PaperSummary[]) => void;
   available: boolean;
+  /** False in the public demo: the library is fixed and uploads are off. */
+  libraryEditable?: boolean;
 }
 
 function message(error: unknown): string {
@@ -32,6 +34,7 @@ export default function PaperWorkspace({
   papers,
   onPapersChange,
   available,
+  libraryEditable = true,
 }: Props) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [question, setQuestion] = useState("");
@@ -163,21 +166,29 @@ export default function PaperWorkspace({
           </div>
           <span className="count-badge">{papers.length}</span>
         </div>
-        <div className="upload-control">
-          <label htmlFor="paper-upload">Upload a PDF</label>
-          <input
-            id="paper-upload"
-            type="file"
-            accept=".pdf,application/pdf"
-            disabled={!available || uploading}
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (file) void upload(file);
-            }}
-          />
-          <p>Choose a text-based research paper with selectable text.</p>
-        </div>
+        {!libraryEditable && (
+          <p className="demo-note">
+            This demo has a fixed library of openly licensed arXiv papers. Run
+            the app on your own machine to upload your own PDFs.
+          </p>
+        )}
+        {libraryEditable && (
+          <div className="upload-control">
+            <label htmlFor="paper-upload">Upload a PDF</label>
+            <input
+              id="paper-upload"
+              type="file"
+              accept=".pdf,application/pdf"
+              disabled={!available || uploading}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void upload(file);
+              }}
+            />
+            <p>Choose a text-based research paper with selectable text.</p>
+          </div>
+        )}
         {(uploading || notice) && (
           <p role="status">{uploading ? "Uploading PDF…" : notice}</p>
         )}
@@ -189,7 +200,11 @@ export default function PaperWorkspace({
         {available && papers.length === 0 && (
           <div className="empty-state">
             <p>Your library is ready.</p>
-            <span>Upload a PDF to start searching its pages.</span>
+            <span>
+              {libraryEditable
+                ? "Upload a PDF to start searching its pages."
+                : "The demo papers are still being loaded."}
+            </span>
           </div>
         )}
         {papers.length > 0 && (

@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 
 import {
+  getAppConfig,
   getPapers,
   getReadiness,
+  LOCAL_APP_CONFIG,
+  type AppConfig,
   type PaperSummary,
   type ReadinessResponse,
 } from "./api";
@@ -15,6 +18,7 @@ const serviceLabels: Record<string, string> = {
   database: "SQLite",
   qdrant: "Qdrant",
   ollama: "Ollama",
+  models: "Model API",
 };
 
 function App() {
@@ -22,6 +26,17 @@ function App() {
   const [papers, setPapers] = useState<PaperSummary[]>([]);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [errorMessage, setErrorMessage] = useState("");
+  const [config, setConfig] = useState<AppConfig>(LOCAL_APP_CONFIG);
+
+  useEffect(() => {
+    let isCurrent = true;
+    void getAppConfig().then((result) => {
+      if (isCurrent) setConfig(result);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
 
   const loadWorkspace = useCallback(async () => {
     setLoadState("loading");
@@ -74,6 +89,8 @@ function App() {
 
   const services = readiness ? Object.entries(readiness.services) : [];
   const systemReady = loadState === "ready" && readiness?.status === "ok";
+  const hosted = config.model_provider === "openai";
+  const demo = config.demo_mode;
 
   return (
     <main className="app-shell">
@@ -92,7 +109,8 @@ function App() {
           </span>
         </a>
         <span className="local-badge">
-          <span className="local-dot" /> Local workspace
+          <span className="local-dot" />{" "}
+          {demo ? "Public demo" : "Local workspace"}
         </span>
       </header>
 
@@ -104,12 +122,13 @@ function App() {
           Find the evidence.
         </h1>
         <p>
-          Upload research papers and get answers with source excerpts and
-          references to the original pages.
+          {demo
+            ? "Ask questions about a library of openly licensed arXiv papers and get answers with source excerpts and references to the original pages."
+            : "Upload research papers and get answers with source excerpts and references to the original pages."}
         </p>
         <div className="hero-actions">
           <a className="primary-button" href="#library">
-            Upload a paper
+            {demo ? "Browse the papers" : "Upload a paper"}
           </a>
           <a href="#query">Ask your papers</a>
         </div>
@@ -133,6 +152,7 @@ function App() {
             papers={papers}
             onPapersChange={setPapers}
             available={loadState === "ready"}
+            libraryEditable={config.library_editable}
           />
         </div>
 
@@ -162,8 +182,12 @@ function App() {
               </strong>
               <span>
                 {systemReady
-                  ? "Your local AI stack is available."
-                  : "Checking the local application stack."}
+                  ? hosted
+                    ? "The search and model services are available."
+                    : "Your local AI stack is available."
+                  : hosted
+                    ? "Checking the application services."
+                    : "Checking the local application stack."}
               </span>
             </div>
           </div>
@@ -183,22 +207,38 @@ function App() {
               </li>
             ))}
             {services.length === 0 &&
-              ["SQLite", "Qdrant", "Ollama"].map((name) => (
-                <li key={name} className="service-placeholder">
-                  <div>
-                    <span className="service-dot" />
-                    <span>{name}</span>
-                  </div>
-                  <small>—</small>
-                </li>
-              ))}
+              ["SQLite", "Qdrant", hosted ? "Model API" : "Ollama"].map(
+                (name) => (
+                  <li key={name} className="service-placeholder">
+                    <div>
+                      <span className="service-dot" />
+                      <span>{name}</span>
+                    </div>
+                    <small>—</small>
+                  </li>
+                ),
+              )}
           </ul>
         </article>
       </section>
 
       <footer>
-        <span>Private by design</span>
-        <span>Files and models stay on this machine</span>
+        {hosted ? (
+          <>
+            <span>
+              Answers by {config.generation_model || "a hosted model"}
+            </span>
+            <span>
+              Questions and excerpts are sent to a hosted model API. Do not
+              enter personal information.
+            </span>
+          </>
+        ) : (
+          <>
+            <span>Private by design</span>
+            <span>Files and models stay on this machine</span>
+          </>
+        )}
       </footer>
     </main>
   );

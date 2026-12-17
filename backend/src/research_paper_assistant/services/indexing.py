@@ -1,6 +1,9 @@
-"""Small, validated HTTP adapters for local embeddings and vector storage."""
+"""Small, validated HTTP adapters for embeddings and vector storage."""
 
-from typing import Any, Literal
+import asyncio
+import re
+from collections.abc import Awaitable, Callable
+from typing import Any, Literal, Protocol
 from urllib.parse import quote
 from uuid import UUID
 
@@ -19,6 +22,24 @@ class EmbeddingResponse(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
 
     embeddings: list[list[float]] = Field(min_length=1)
+
+
+class Embedder(Protocol):
+    """Turns texts into fixed-size vectors; ``model`` is stored with every chunk."""
+
+    model: str
+    dimensions: int
+
+    async def embed(self, texts: list[str]) -> list[list[float]]: ...
+
+
+def _checked(vectors: list[list[float]], texts: list[str], dimensions: int, source: str) -> None:
+    if len(vectors) != len(texts) or any(
+        len(vector) != dimensions or not any(vector) for vector in vectors
+    ):
+        raise IndexingError(
+            f"{source} returned an invalid embedding count, dimension, or zero vector"
+        )
 
 
 class OllamaEmbedder:
@@ -41,13 +62,116 @@ class OllamaEmbedder:
                 "Embedding generation failed. Check Ollama and the configured "
                 "embedding model, then retry ingestion."
             ) from exc
-        if len(vectors) != len(texts) or any(
-            len(vector) != self.dimensions or not any(vector) for vector in vectors
-        ):
-            raise IndexingError(
-                "Ollama returned an invalid embedding count, dimension, or zero vector"
-            )
+        _checked(vectors, texts, self.dimensions, "Ollama")
         return vectors
+
+
+class _OpenAIEmbedding(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    # OpenAI sends each item's position. Gemini's compatible API leaves out a zero
+    # index (protobuf drops default values), so a missing index means 0.
+    index: int | None = Field(default=None, ge=0)
+    embedding: list[float] = Field(min_length=1)
+
+
+class _OpenAIEmbeddingResponse(BaseModel):
+    data: list[_OpenAIEmbedding] = Field(min_length=1)
+
+
+class OpenAIEmbedder:
+    """Embeddings from any OpenAI-compatible ``/embeddings`` endpoint."""
+
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        base_url: str,
+        model: str,
+        dimensions: int,
+        api_key: str | None = None,
+        send_dimensions: bool = False,
+        max_retries: int = 6,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self.client = client
+        self.url = f"{base_url.rstrip('/')}/embeddings"
+        self.model = model
+        self.dimensions = dimensions
+        self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        self._send_dimensions = send_dimensions
+        self._max_retries = max_retries
+        self._sleep = sleep
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        body: dict[str, Any] = {"model": self.model, "input": texts}
+        if self._send_dimensions:
+            body["dimensions"] = self.dimensions
+        try:
+            response = await self._post_with_retries(body)
+            response.raise_for_status()
+            items = _OpenAIEmbeddingResponse.model_validate(response.json()).data
+        except httpx.HTTPStatusError as exc:
+            raise IndexingError(
+                f"The embedding API refused the request (HTTP {exc.response.status_code}: "
+                f"{_api_message(exc.response)}). Check the API key, model name and quota, "
+                "then retry ingestion."
+            ) from exc
+        except (httpx.HTTPError, ValueError, ValidationError) as exc:
+            raise IndexingError(
+                "Embedding generation failed. Check the embedding API and the configured "
+                "model, then retry ingestion."
+            ) from exc
+        indexes = [item.index or 0 for item in items]
+        if len(items) > 1 and all(item.index is None for item in items):
+            ordered = items  # no positions given at all: the reply follows the input order
+        elif sorted(indexes) == list(range(len(items))):
+            ordered = [item for _, item in sorted(zip(indexes, items, strict=True))]
+        else:
+            raise IndexingError("The embedding API returned duplicate or out-of-range indexes")
+        vectors = [item.embedding for item in ordered]
+        _checked(vectors, texts, self.dimensions, "The embedding API")
+        return vectors
+
+    async def _post_with_retries(self, body: dict[str, Any]) -> httpx.Response:
+        """Free tiers limit requests per minute: wait and retry on 429 and 5xx busy replies."""
+
+        for attempt in range(self._max_retries + 1):
+            response = await self.client.post(self.url, json=body, headers=self._headers)
+            if response.status_code not in RETRY_STATUSES or attempt == self._max_retries:
+                return response
+            await self._sleep(_retry_delay(response, attempt))
+        raise AssertionError("unreachable")
+
+
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+MAX_RETRY_DELAY = 60.0
+_RETRY_DELAY_FIELD = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')
+
+
+def _retry_delay(response: httpx.Response, attempt: int) -> float:
+    """The server's suggested wait (Retry-After or Google's retryDelay), else 2, 4, 8 ... s."""
+
+    header = response.headers.get("retry-after", "")
+    if header.replace(".", "", 1).isdigit():
+        return min(float(header), MAX_RETRY_DELAY)
+    match = _RETRY_DELAY_FIELD.search(response.text)
+    if match:
+        return min(float(match.group(1)) + 1, MAX_RETRY_DELAY)
+    return min(2.0 ** (attempt + 1), MAX_RETRY_DELAY)
+
+
+def _api_message(response: httpx.Response) -> str:
+    """The API's own error message, shortened, for the paper's error field."""
+
+    try:
+        payload = response.json()
+    except ValueError:
+        return response.reason_phrase or "no details"
+    error = payload[0] if isinstance(payload, list) and payload else payload
+    if isinstance(error, dict):
+        error = error.get("error", error)
+    message = error.get("message") if isinstance(error, dict) else None
+    return str(message or response.reason_phrase or "no details")[:200]
 
 
 DENSE_VECTOR = "dense"
