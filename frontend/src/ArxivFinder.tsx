@@ -11,8 +11,10 @@ import { authors, FIRST_SHOWN, licenceLabel } from "./arxivFormat";
 interface Props {
   result: FinderResponse;
   busy: boolean;
-  /** Papers already ticked in the library, which count towards the 20. */
+  /** Papers already ticked in the library, which count towards the limit. */
   selectedCount: number;
+  /** Papers one question may use. */
+  maxSelected: number;
   onLoad: (arxivIds: string[], libraryIds: string[]) => void;
   onClose: () => void;
 }
@@ -22,6 +24,7 @@ export default function ArxivFinder({
   result,
   busy,
   selectedCount,
+  maxSelected,
   onLoad,
   onClose,
 }: Props) {
@@ -34,7 +37,7 @@ export default function ArxivFinder({
   const shown = showAll ? result.papers : result.papers.slice(0, FIRST_SHOWN);
   const room = Math.min(
     result.max_per_load,
-    20 - selectedCount - fromLibrary.length,
+    maxSelected - selectedCount - fromLibrary.length,
   );
 
   // Licences are read from each paper's arXiv page, one at a time (arXiv asks for a
@@ -101,7 +104,12 @@ export default function ArxivFinder({
                   <input
                     type="checkbox"
                     checked={fromLibrary.includes(item.paper_id)}
-                    disabled={busy}
+                    disabled={
+                      busy ||
+                      (!fromLibrary.includes(item.paper_id) &&
+                        selectedCount + chosen.length + fromLibrary.length >=
+                          maxSelected)
+                    }
                     onChange={(event) =>
                       setFromLibrary((list) =>
                         event.target.checked
@@ -198,7 +206,9 @@ export default function ArxivFinder({
           Close the list
         </button>
         <span>
-          {chosen.length} of up to {Math.max(room, 0)} chosen.
+          {room > 0
+            ? `${String(chosen.length)} of up to ${String(room)} chosen.`
+            : `You already have ${String(maxSelected)} papers ticked. Untick some in the library to add others.`}
         </span>
       </div>
     </section>

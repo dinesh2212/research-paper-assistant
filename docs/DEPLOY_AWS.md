@@ -96,6 +96,9 @@ uploads them with the admin token (the backend container already has it from
 `.env.prod`) and waits until they are indexed. The list is in
 `backend/src/research_paper_assistant/demo_library.py`; pass arXiv IDs to load others.
 
+This is done once per server: the papers and their index stay on its disk across restarts
+and deploys. Running the command again skips papers that are already there.
+
 If a paper reports "indexing failed" (for example when Gemini's per-minute limit is
 hit), wait a minute and run the same command with `--retry-failed`.
 

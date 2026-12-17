@@ -989,7 +989,7 @@ footer {
   font-size: 0.8rem;
 }
 
-/* arXiv finder: its own search box under "Find a paper". */
+/* arXiv finder: its own search box under the library search. */
 .arxiv-search {
   margin-top: 18px;
 }

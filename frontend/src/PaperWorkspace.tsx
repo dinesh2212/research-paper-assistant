@@ -39,6 +39,8 @@ interface Props {
   libraryEditable?: boolean;
   /** Offer to find papers on arXiv and add them to the library. */
   arxivFinder?: boolean;
+  /** Papers one question may use. */
+  maxSelected?: number;
 }
 
 const READY_WAIT_MS = 10 * 60 * 1000;
@@ -57,6 +59,7 @@ export default function PaperWorkspace({
   available,
   libraryEditable = true,
   arxivFinder = false,
+  maxSelected = 20,
 }: Props) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [question, setQuestion] = useState("");
@@ -228,7 +231,10 @@ export default function PaperWorkspace({
       const ready = [...new Set([...added, ...libraryIds])].filter(isReady);
       // Papers may have been ticked or unticked while these were loading.
       setSelectedIds((current) =>
-        [...new Set([...current.filter(isReady), ...ready])].slice(0, 20),
+        [...new Set([...current.filter(isReady), ...ready])].slice(
+          0,
+          maxSelected,
+        ),
       );
       setRecent((previous) => markUsed(previous, ready));
       setLibraryQuery("");
@@ -334,12 +340,14 @@ export default function PaperWorkspace({
         {papers.length > 0 && (
           <>
             <p className="selection-hint">
-              Select up to 20 ready papers to search. {selected.length}{" "}
-              selected.
+              Select up to {maxSelected} ready papers per question.{" "}
+              {selected.length} selected.
             </p>
             {papers.length > RECENT_SHOWN && (
               <div className="library-search">
-                <label htmlFor="library-search">Find a paper</label>
+                <label htmlFor="library-search">
+                  Find a paper in the library
+                </label>
                 <input
                   id="library-search"
                   type="search"
@@ -397,6 +405,7 @@ export default function PaperWorkspace({
             result={finder}
             busy={finding}
             selectedCount={selected.length}
+            maxSelected={maxSelected}
             onLoad={(arxivIds, libraryIds) =>
               void loadPapers(arxivIds, libraryIds)
             }
@@ -434,7 +443,8 @@ export default function PaperWorkspace({
                       !available ||
                       searching ||
                       paper.status !== "ready" ||
-                      (selected.length >= 20 && !selected.includes(paper.id))
+                      (selected.length >= maxSelected &&
+                        !selected.includes(paper.id))
                     }
                     onChange={(event) =>
                       setSelectedIds(

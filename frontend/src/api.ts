@@ -133,6 +133,8 @@ export interface AppConfig {
   /** Change request 2: the arXiv paper finder is on, and how many papers one load may add. */
   arxiv_finder?: boolean;
   arxiv_max_per_load?: number;
+  /** Papers one question may use: 20, or fewer on the public demo. */
+  max_selected_papers?: number;
 }
 
 export const LOCAL_APP_CONFIG: AppConfig = {
@@ -142,6 +144,7 @@ export const LOCAL_APP_CONFIG: AppConfig = {
   generation_model: "",
   arxiv_finder: false,
   arxiv_max_per_load: 0,
+  max_selected_papers: 20,
 };
 
 /** Falls back to the local workspace when the backend predates /config. */

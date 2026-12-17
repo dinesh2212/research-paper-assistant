@@ -121,6 +121,8 @@ class Settings(BaseSettings):
     # token set they are off entirely.
     demo_mode: bool = False
     admin_token: SecretStr | None = Field(default=None, repr=False)
+    # Public demo: papers a visitor may select for one question (20 without the demo).
+    demo_max_selected_papers: int = Field(default=5, ge=1, le=20)
     # Request limits; see api/rate_limit.py. An answer or search costs 1 unit.
     rate_limit_enabled: bool = False
     rate_limit_per_hour: int = Field(default=20, ge=1)

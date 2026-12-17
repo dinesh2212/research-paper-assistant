@@ -75,6 +75,7 @@ function backend({ demo = false } = {}) {
           generation_model: "gemma4:12b",
           arxiv_finder: true,
           arxiv_max_per_load: demo ? 5 : 10,
+          max_selected_papers: demo ? 5 : 20,
         }),
       );
     if (url === "/api/v1/agent/config")
@@ -245,6 +246,27 @@ describe("arXiv finder", () => {
       screen.queryByRole("region", { name: "Papers found on arXiv" }),
     ).not.toBeInTheDocument();
     expect(calls.some((call) => call.url === "/api/v1/arxiv/load")).toBe(false);
+  });
+
+  it("on the demo, at most five papers can be chosen for a question", async () => {
+    backend({ demo: true });
+    render(<App />);
+    expect(
+      await screen.findByText(/Select up to 5 ready papers per question/),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Self-RAG" }));
+    await searchArxiv("adaptive retrieval");
+    await screen.findByText("0 of up to 4 chosen.");
+    for (const index of [0, 2, 3, 4])
+      fireEvent.click(
+        screen.getByRole("checkbox", {
+          name: `Adaptive retrieval paper ${String(index)}`,
+        }),
+      );
+    expect(screen.getByText("4 of up to 4 chosen.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Adaptive retrieval paper 5" }),
+    ).toBeDisabled();
   });
 
   it("on the demo, papers whose licence forbids sharing cannot be ticked", async () => {

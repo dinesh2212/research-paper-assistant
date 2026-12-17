@@ -150,7 +150,7 @@ The frontend provides:
 - live SQLite, Qdrant, and Ollama status reporting
 - empty-library and backend-offline states
 - PDF upload with automatic ingestion-status updates and failure explanations
-- explicit selection of up to 20 ready papers and a question form
+- explicit selection of up to 20 ready papers (5 on the public demo) and a question form
 - a short library list (the ten most recently used papers) with a title search for the rest
 - an arXiv paper finder that suggests papers for a topic or title and loads the ones you choose
 - generated answers with numbered citations and insufficient-evidence handling
@@ -762,7 +762,7 @@ The same code runs as a public demo when three groups of settings are on
 | Setting | What it does |
 | --- | --- |
 | `MODEL_PROVIDER=openai` with `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_GENERATION_MODEL`, `OPENAI_EMBEDDING_MODEL` | Answers and embeddings come from any OpenAI-compatible API (the demo uses Google Gemini's free tier). The agent reuses these unless `AGENT_*` overrides them. Answers can run in parallel (`OPENAI_MAX_CONCURRENCY`). |
-| `DEMO_MODE=true`, `ADMIN_TOKEN` | Visitors can read the library and ask questions, but uploads, retries, deletes and the request history answer 403. Requests with `Authorization: Bearer <ADMIN_TOKEN>` can still manage the library. The web app hides the upload box and says that questions go to a hosted model. |
+| `DEMO_MODE=true`, `ADMIN_TOKEN` | Visitors can read the library and ask questions, but uploads, retries, deletes and the request history answer 403. Requests with `Authorization: Bearer <ADMIN_TOKEN>` can still manage the library. A question may use at most `DEMO_MAX_SELECTED_PAPERS` papers (5). The web app hides the upload box and says that questions go to a hosted model. |
 | `RATE_LIMIT_ENABLED=true` | At most `RATE_LIMIT_PER_HOUR` request units per visitor in any rolling hour and `RATE_LIMIT_PER_DAY` for the whole site; an answer or search is 1 unit, an agent run `RATE_LIMIT_AGENT_COST`. Over the limit, the API answers 429 with `Retry-After`. |
 
 The demo library is loaded by `python -m research_paper_assistant.demo_library`,

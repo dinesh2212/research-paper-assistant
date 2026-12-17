@@ -153,6 +153,7 @@ function App() {
             available={loadState === "ready"}
             libraryEditable={config.library_editable}
             arxivFinder={config.arxiv_finder ?? false}
+            maxSelected={config.max_selected_papers ?? 20}
           />
         </div>
 

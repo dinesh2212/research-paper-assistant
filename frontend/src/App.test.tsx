@@ -160,11 +160,11 @@ describe("App", () => {
       screen.queryByRole("checkbox", { name: "Ragas evaluation" }),
     ).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Find a paper"), {
+    fireEvent.change(screen.getByLabelText("Find a paper in the library"), {
       target: { value: "ragas" },
     });
     fireEvent.click(screen.getByRole("checkbox", { name: "Ragas evaluation" }));
-    fireEvent.change(screen.getByLabelText("Find a paper"), {
+    fireEvent.change(screen.getByLabelText("Find a paper in the library"), {
       target: { value: "" },
     });
     // A ticked paper stays in the short list after the search is cleared.

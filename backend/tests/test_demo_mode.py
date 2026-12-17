@@ -107,6 +107,7 @@ async def test_config_tells_the_web_app_what_to_show(
         "library_editable": True,
         "model_provider": "ollama",
         "generation_model": "gemma4:12b",
+        "max_selected_papers": 20,
         # These tests inject services, so the arXiv finder is not built.
         "arxiv_finder": False,
         "arxiv_max_per_load": 10,
@@ -114,7 +115,50 @@ async def test_config_tells_the_web_app_what_to_show(
     demo = (await demo_client.get("/api/v1/config")).json()
     assert demo["demo_mode"] is True and demo["library_editable"] is False
     assert demo["arxiv_max_per_load"] == 5
+    assert demo["max_selected_papers"] == 5
     assert "admin" not in str(demo)
+
+
+@pytest.mark.parametrize("path", ["/api/v1/answers", "/api/v1/search"])
+async def test_a_demo_question_may_use_five_papers(
+    settings: Settings, paper_service: PaperService, path: str
+) -> None:
+    """The sixth paper is refused, and the refusal costs no request units."""
+
+    class Reached(Exception):
+        pass
+
+    class Service:
+        async def answer(self, *_: Any) -> None:
+            raise Reached
+
+        async def retrieve(self, *_: Any) -> None:
+            raise Reached
+
+    def body(count: int) -> dict[str, Any]:
+        ids = [f"00000000-0000-0000-0000-{n:012d}" for n in range(count)]
+        return {"question": "What is ReAct?", "paper_ids": ids}
+
+    async def send(chosen: Settings, count: int) -> httpx.Response:
+        app = create_app(
+            settings=chosen, health_checker=StubHealthChecker(), paper_service=paper_service
+        )
+        app.state.answer_service = app.state.retrieval_service = Service()
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            first = await client.post(path, json=body(count))
+            assert first.status_code == 422  # only refused requests get this far
+            return await client.post(path, json=body(count))
+
+    demo = demo_settings(settings, rate_limit_enabled=True, rate_limit_per_hour=1)
+    refused = await send(demo, 6)
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "Select at most 5 papers per question."
+    with pytest.raises(Reached):
+        await send(demo, 5)
+    with pytest.raises(Reached):
+        await send(settings, 20)
 
 
 def test_admin_token_is_not_shown_in_settings_repr(settings: Settings) -> None:
@@ -137,6 +181,7 @@ class FakeWeb:
         self.uploads: list[httpx.Request] = []
         self.downloaded: list[str] = []
         self.polls = 0
+        self.library: list[dict[str, str]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -146,6 +191,8 @@ class FakeWeb:
         if request.url.host == "arxiv.org" and path.startswith("/pdf/"):
             self.downloaded.append(path[5:])
             return httpx.Response(200, content=b"%PDF-1.7 fake")
+        if path == "/api/v1/papers" and request.method == "GET":
+            return httpx.Response(200, json=self.library)
         if path == "/api/v1/papers" and request.method == "POST":
             self.uploads.append(request)
             return httpx.Response(self.upload_status, json={"id": f"id-{len(self.uploads)}"})
@@ -192,6 +239,26 @@ def test_loader_reports_existing_papers_and_bad_ids() -> None:
         ("not-an-id", "failed"),
         ("2210.03629", "exists"),
     ]
+
+
+def test_a_repeated_run_skips_papers_already_uploaded() -> None:
+    web = FakeWeb({"2403.14403": "http://creativecommons.org/publicdomain/zero/1.0/"})
+    web.library = [
+        {"original_filename": "2210.03629.pdf", "status": "ready"},
+        {"original_filename": "2310.11511.pdf", "status": "failed"},
+    ]
+    with httpx.Client(transport=httpx.MockTransport(web)) as client:
+        outcomes = demo_library.load(
+            client, "http://api", "tok", ["2210.03629", "2310.11511", "2403.14403"], lambda _: None
+        )
+    assert [(o.arxiv_id, o.status) for o in outcomes] == [
+        ("2210.03629", "exists"),
+        ("2310.11511", "failed"),
+        ("2403.14403", "loaded"),
+    ]
+    assert "--retry-failed" in outcomes[1].detail
+    assert web.downloaded == ["2403.14403"]  # nothing was fetched twice
+    assert demo_library.indexing_wait(3) == 600 and demo_library.indexing_wait(50) == 6000
 
 
 def test_default_list_has_no_duplicates_and_valid_ids() -> None:

@@ -75,20 +75,36 @@ def load(
     admin_token: str,
     arxiv_ids: list[str],
     pause: Callable[[float], None] = time.sleep,
-    wait_seconds: float = 600,
+    wait_seconds: float | None = None,
 ) -> list[Outcome]:
-    """Check each licence, download allowed PDFs and upload them; then wait for indexing."""
+    """Check each licence, download allowed PDFs and upload them; then wait for indexing.
+
+    Papers an earlier run already uploaded are skipped without asking arXiv again, so an
+    interrupted run can simply be repeated.
+    """
 
     headers = {"Authorization": f"Bearer {admin_token}"}
     api = api.rstrip("/")
     outcomes: list[Outcome] = []
     uploaded: dict[str, str] = {}
-    for position, arxiv_id in enumerate(arxiv_ids):
-        if position:
-            pause(3)  # arXiv asks automated clients to wait between requests
+    present = library_files(client, api)
+    asked_arxiv = False
+    for arxiv_id in arxiv_ids:
         if not ARXIV_ID.match(arxiv_id):
             outcomes.append(Outcome(arxiv_id, "failed", "not an arXiv identifier"))
             continue
+        if f"{arxiv_id}.pdf" in present:
+            status = present[f"{arxiv_id}.pdf"]
+            if status == "failed":
+                outcomes.append(
+                    Outcome(arxiv_id, "failed", "indexing failed; rerun with --retry-failed")
+                )
+            else:
+                outcomes.append(Outcome(arxiv_id, "exists", "already in the library"))
+            continue
+        if asked_arxiv:
+            pause(3)  # arXiv asks automated clients to wait between requests
+        asked_arxiv = True
         try:
             licence = arxiv_license(client, arxiv_id)
             if not REDISTRIBUTABLE.search(licence.rstrip("/")):
@@ -115,8 +131,28 @@ def load(
         else:
             outcomes.append(Outcome(arxiv_id, "failed", f"API HTTP {reply.status_code}"))
 
-    wait_until_indexed(client, api, uploaded, outcomes, pause, wait_seconds)
+    wait_until_indexed(
+        client, api, uploaded, outcomes, pause, wait_seconds or indexing_wait(len(uploaded))
+    )
     return outcomes
+
+
+def library_files(client: httpx.Client, api: str) -> dict[str, str]:
+    """File name -> status of every paper already in the library."""
+
+    reply = client.get(f"{api}/api/v1/papers")
+    if reply.status_code != 200:
+        return {}
+    return {
+        str(paper.get("original_filename", "")): str(paper.get("status", ""))
+        for paper in reply.json()
+    }
+
+
+def indexing_wait(papers: int) -> float:
+    """Free model tiers pause often, so allow two minutes a paper, at least ten in all."""
+
+    return max(600.0, 120.0 * papers)
 
 
 def retry_failed(
@@ -124,7 +160,7 @@ def retry_failed(
     api: str,
     admin_token: str,
     pause: Callable[[float], None] = time.sleep,
-    wait_seconds: float = 600,
+    wait_seconds: float | None = None,
 ) -> list[Outcome]:
     """Requeue every paper whose indexing failed, then wait for them."""
 
@@ -143,7 +179,9 @@ def retry_failed(
             outcomes.append(Outcome(name, "loaded", "requeued"))
         else:
             outcomes.append(Outcome(name, "failed", f"retry HTTP {reply.status_code}"))
-    wait_until_indexed(client, api, requeued, outcomes, pause, wait_seconds)
+    wait_until_indexed(
+        client, api, requeued, outcomes, pause, wait_seconds or indexing_wait(len(requeued))
+    )
     return outcomes
 
 
@@ -200,7 +238,15 @@ def main(argv: list[str] | None = None) -> int:
             outcomes = load(client, args.api, token, args.arxiv_ids or list(DEFAULT_PAPERS))
     for outcome in outcomes:
         print(f"{outcome.arxiv_id:<12} {outcome.status:<8} {outcome.detail}")
-    return 1 if any(outcome.status == "failed" for outcome in outcomes) else 0
+    failed = sum(outcome.status == "failed" for outcome in outcomes)
+    if not failed:
+        return 0
+    print(
+        f"\n{failed} failed. If indexing failed on the model's limits, run this again with "
+        "--retry-failed after the limit resets; the other papers are kept.",
+        file=sys.stderr,
+    )
+    return 1
 
 
 if __name__ == "__main__":
