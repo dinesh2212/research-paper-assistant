@@ -11,6 +11,9 @@ if grep -qE '^RERANKER_ENABLED=true' .env.prod; then
   profiles=(--profile rerank)
 fi
 
+# Create data/ as this user first: if Docker creates a missing bind-mount folder it
+# belongs to root, and the backend cannot write its database or the deploy marker.
+mkdir -p data
 "${compose[@]}" "${profiles[@]}" up -d --build --remove-orphans
 docker image prune -f >/dev/null
 

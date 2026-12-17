@@ -215,11 +215,17 @@ class AgentService:
                 run_id=None,
                 route="single_pass",
                 route_reason=reason,
-                status="insufficient_evidence" if answer.insufficient_evidence else "completed",
+                status="insufficient_evidence"
+                if answer.insufficient_evidence
+                else "partial"
+                if answer.unverified
+                else "completed",
                 question=answer.question,
                 paper_ids=answer.paper_ids,
                 answer=answer.answer,
                 insufficient_evidence=answer.insufficient_evidence,
+                # Statements the support check dropped (Upgrade I).
+                unverified=answer.unverified,
                 sources=[
                     AgentSource(**source.model_dump(), origin="search") for source in answer.sources
                 ],

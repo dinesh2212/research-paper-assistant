@@ -808,3 +808,105 @@ footer {
   display: flex;
   margin: 4px 0 0;
 }
+
+/* Source viewer (Upgrade I): the cited PDF page beside the answer. */
+.view-page-button {
+  margin-top: 12px;
+  padding: 0;
+  border: 0;
+  color: var(--green);
+  background: transparent;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.view-page-button:hover {
+  text-decoration: underline;
+}
+
+.source-viewer {
+  position: fixed;
+  z-index: 20;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(640px, 100vw);
+  overflow-y: auto;
+  padding: 18px 22px 40px;
+  border-left: 1px solid var(--line);
+  background: var(--paper);
+  box-shadow: -12px 0 32px rgba(34, 40, 32, 0.14);
+}
+
+.source-viewer-header {
+  position: sticky;
+  z-index: 2;
+  top: -18px;
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  margin: -18px -22px 14px;
+  padding: 16px 22px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  font-size: 0.88rem;
+}
+
+.source-viewer-header strong {
+  display: block;
+}
+
+.source-viewer-header span {
+  color: var(--green);
+}
+
+.source-viewer-actions {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  white-space: nowrap;
+}
+
+.source-viewer-actions a {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.source-viewer-actions button {
+  border: 0;
+  background: transparent;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.source-page {
+  position: relative;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+
+.source-page canvas {
+  display: block;
+}
+
+.source-mark {
+  position: absolute;
+  background: rgba(214, 170, 40, 0.32);
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+.source-viewer-excerpt {
+  margin: 16px 0 0;
+  white-space: pre-wrap;
+  line-height: 1.7;
+  font-size: 0.9rem;
+}
+
+.export-button {
+  display: block;
+  padding-left: 0;
+}

@@ -38,6 +38,7 @@ from research_paper_assistant.services.ingestion import IngestionWorker
 from research_paper_assistant.services.papers import PaperService
 from research_paper_assistant.services.reranking import TeiReranker
 from research_paper_assistant.services.retrieval import RetrievalOptions, RetrievalService
+from research_paper_assistant.services.support import SupportChecker, judge_config_for_answers
 
 
 def create_app(
@@ -62,6 +63,7 @@ def create_app(
         ingestion_worker: IngestionWorker | None = None
         checkpoint_connection: aiosqlite.Connection | None = None
         verifier: JudgeVerifier | None = None
+        support_checker: SupportChecker | None = None
 
         if paper_service is None or health_checker is None:
             database = Database(app_settings.database_url)
@@ -124,6 +126,8 @@ def create_app(
                     references_weight=app_settings.references_weight,
                 ),
             )
+            if answer_service is None and app_settings.answer_support_check:
+                support_checker = SupportChecker(Judge(judge_config_for_answers(app_settings)))
             application.state.answer_service = answer_service or AnswerService(
                 application.state.retrieval_service,
                 build_answer_chain(app_settings),
@@ -131,6 +135,7 @@ def create_app(
                 max_concurrency=app_settings.openai_max_concurrency
                 if app_settings.hosted_models
                 else 1,
+                checker=support_checker,
             )
             if agent_service is None and app_settings.agent_enabled:
                 # Imported here so the optional checkpointer loads only when enabled.
@@ -189,6 +194,8 @@ def create_app(
                 await ingestion_worker.stop()
             if verifier is not None:
                 verifier.close()
+            if support_checker is not None:
+                support_checker.close()
             if checkpoint_connection is not None:
                 await checkpoint_connection.close()
             if indexing_client is not None:

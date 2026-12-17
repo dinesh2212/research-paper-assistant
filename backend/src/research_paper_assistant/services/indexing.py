@@ -139,7 +139,7 @@ class OpenAIEmbedder:
             response = await self.client.post(self.url, json=body, headers=self._headers)
             if response.status_code not in RETRY_STATUSES or attempt == self._max_retries:
                 return response
-            await self._sleep(_retry_delay(response, attempt))
+            await self._sleep(retry_delay(response, attempt))
         raise AssertionError("unreachable")
 
 
@@ -148,7 +148,17 @@ MAX_RETRY_DELAY = 60.0
 _RETRY_DELAY_FIELD = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')
 
 
-def _retry_delay(response: httpx.Response, attempt: int) -> float:
+class _Reply(Protocol):
+    """Any HTTP reply with headers and text (httpx, or httpx2 inside the OpenAI client)."""
+
+    @property
+    def headers(self) -> Any: ...
+
+    @property
+    def text(self) -> str: ...
+
+
+def retry_delay(response: _Reply, attempt: int) -> float:
     """The server's suggested wait (Retry-After or Google's retryDelay), else 2, 4, 8 ... s."""
 
     header = response.headers.get("retry-after", "")

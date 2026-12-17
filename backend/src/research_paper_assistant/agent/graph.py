@@ -702,6 +702,13 @@ def build_graph(
     return graph.compile(checkpointer=checkpointer)
 
 
+STOPPED_BEFORE_CHECKS = (
+    "The run stopped early ({reason}) before anything could be checked against the "
+    "papers, so there is no verified answer. This is not a finding that the papers lack "
+    "the evidence."
+)
+
+
 def build_result(state: AgentState) -> dict[str, Any]:
     """Assemble the response: only supported claims are presented as answers."""
 
@@ -758,6 +765,21 @@ def build_result(state: AgentState) -> dict[str, Any]:
         for c in claims
         if c["label"] != "supported"
     ]
+    # Findings the run never got to judge (it stopped on a budget first). Listing them
+    # keeps a stopped run from reading like a verdict that the papers lack evidence.
+    checked = {(c["paper"], c["aspect"]) for c in claims if c["kind"] == "cell"}
+    unchecked = (
+        [
+            f"{title_by_key.get(key, key)} — {item['aspect']}: {item['text']}"
+            f" (not checked: {stop_reason})"
+            for key, items in (state.get("findings") or {}).items()
+            for item in items
+            if (key, item["aspect"]) not in checked
+        ]
+        if stop_reason
+        else []
+    )
+    unverified += unchecked
     comparison = None
     if plan is not None and (state.get("findings") or {}):
         cell_by = {(c["paper"], c["aspect"]): c for c in claims if c["kind"] == "cell"}
@@ -784,6 +806,15 @@ def build_result(state: AgentState) -> dict[str, Any]:
             paragraph(claim, f"{clean_text(title_by_key[claim['paper']])} — {claim['aspect']}: ")
             for claim in supported_cells
         )
+    elif unchecked or (stop_reason and not claims):
+        return {
+            **base,
+            "status": "partial",
+            "answer": STOPPED_BEFORE_CHECKS.format(reason=stop_reason),
+            "insufficient_evidence": True,
+            "comparison": comparison,
+            "unverified": unverified,
+        }
     else:
         return {
             **base,

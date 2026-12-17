@@ -56,6 +56,10 @@ export interface RequestInfo {
 export interface AnswerResponse extends RetrievalResponse, RequestInfo {
   answer: string;
   insufficient_evidence: boolean;
+  /** Upgrade I: whether each statement was checked against its cited passages. */
+  support_check?: "off" | "checked" | "unavailable";
+  /** Statements the support check dropped. */
+  unverified?: string[];
   usage?: {
     llm_calls: number;
     input_tokens: number;
@@ -167,6 +171,20 @@ export function uploadPaper(file: File): Promise<PaperDetail> {
 
 export function getPaper(id: string): Promise<PaperDetail> {
   return requestJson<PaperDetail>(`/api/v1/papers/${encodeURIComponent(id)}`);
+}
+
+/** The stored PDF of a ready paper, for the source viewer and "open full PDF". */
+export function paperFileUrl(id: string): string {
+  return `/api/v1/papers/${encodeURIComponent(id)}/file`;
+}
+
+/** What the source viewer needs from a quick-answer or agent source. */
+export interface ViewableSource {
+  source_id: number;
+  paper_id: string;
+  paper_title: string;
+  page_number: number;
+  excerpt: string;
 }
 
 export function answerQuestion(

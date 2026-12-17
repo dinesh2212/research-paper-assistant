@@ -214,6 +214,45 @@ describe("agent mode", () => {
     expect(screen.getByRole("button", { name: "Get answer" })).toBeEnabled();
   });
 
+  it("says a run stopped early instead of claiming the papers lack evidence", async () => {
+    const stopped = {
+      ...final,
+      status: "partial",
+      insufficient_evidence: true,
+      answer:
+        "The run stopped early (time budget reached) before anything could be checked against the papers, so there is no verified answer. This is not a finding that the papers lack the evidence.",
+      unverified: [
+        "Battery study — method: Cycling tests. (not checked: time budget reached)",
+      ],
+      stop_reason: "time budget reached",
+    };
+    mockBackend(() =>
+      sse([
+        [
+          "route",
+          { route: "agent", reason: "needs a comparison", run_id: "run-1" },
+        ],
+        ["final", stopped],
+      ]),
+    );
+    render(<App />);
+    expect(await screen.findByText("Answer mode")).toBeInTheDocument();
+    await askAbout("Compare them");
+    fireEvent.click(screen.getByRole("button", { name: "Get answer" }));
+
+    expect(
+      await screen.findByText(/The run stopped early \(time budget reached\)/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Nothing could be verified before the run stopped/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Not verified (1)")).toBeInTheDocument();
+    expect(screen.queryByText(/do not provide enough evidence/)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /helpful/i }),
+    ).not.toBeInTheDocument();
+  });
+
   it("uses the original endpoint for a quick answer", async () => {
     const fetchMock = mockBackend(
       () => json({}),

@@ -60,8 +60,8 @@ class RateLimiter:
         self._day = -1
         self._day_used = 0
 
-    def spend(self, visitor: str, cost: int) -> None:
-        """Record ``cost`` units for ``visitor`` or raise ``RateLimited`` without recording."""
+    def spend(self, visitor: str, cost: int) -> Callable[[], None]:
+        """Record a spend and return its refund callback, or raise ``RateLimited``."""
 
         now = self.clock()
         day = int(now // DAY)
@@ -89,10 +89,27 @@ class RateLimiter:
                 "hour (an agent run counts as several). Please try again later.",
                 wait,
             )
-        record.spent.append((now, cost))
+        spend = (now, cost)
+        record.spent.append(spend)
         self._day_used += cost
         while len(self._visitors) > self.max_visitors:
             self._visitors.popitem(last=False)
+
+        refunded = False
+
+        def refund() -> None:
+            nonlocal refunded
+            if refunded:
+                return
+            refunded = True
+            for index, entry in enumerate(record.spent):
+                if entry is spend:
+                    del record.spent[index]
+                    break
+            if self._day == day:
+                self._day_used -= cost
+
+        return refund
 
 
 def client_address(request: Request, forwarded_hops: int) -> str:
@@ -114,15 +131,19 @@ def build_rate_limiter(settings: Settings) -> RateLimiter | None:
     return RateLimiter(settings.rate_limit_per_hour, settings.rate_limit_per_day)
 
 
-def charge(request: Request, units: int) -> None:
-    """Spend ``units`` for the requesting visitor, or answer 429 with Retry-After."""
+def charge(request: Request, units: int) -> Callable[[], None]:
+    """Spend ``units`` for the requesting visitor, or answer 429 with Retry-After.
+
+    Returns a function that gives the units back, for requests that fail on our side.
+    """
 
     limiter = cast(RateLimiter | None, getattr(request.app.state, "rate_limiter", None))
     if limiter is None:
-        return
+        return lambda: None
     settings = cast(Settings, request.app.state.settings)
+    visitor = client_address(request, settings.forwarded_hops)
     try:
-        limiter.spend(client_address(request, settings.forwarded_hops), units)
+        return limiter.spend(visitor, units)
     except RateLimited as exc:
         raise HTTPException(
             status_code=429,

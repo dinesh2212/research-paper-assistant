@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Annotated, cast
 from uuid import UUID
 
@@ -53,7 +53,12 @@ def to_http(exc: Exception) -> HTTPException:
     raise exc
 
 
-def sse(events: AsyncIterator[AgentEvent]) -> StreamingResponse:
+MODEL_FAILURES = (IndexingError, GenerationError, AgentModelError, TimeoutError)
+
+
+def sse(
+    events: AsyncIterator[AgentEvent], refund: Callable[[], None] = lambda: None
+) -> StreamingResponse:
     """Stream events as server-sent events; failures become a final ``error`` event."""
 
     async def body() -> AsyncIterator[str]:
@@ -61,6 +66,8 @@ def sse(events: AsyncIterator[AgentEvent]) -> StreamingResponse:
             async for event in events:
                 yield f"event: {event.type}\ndata: {json.dumps(event.data, ensure_ascii=False)}\n\n"
         except Exception as exc:
+            if isinstance(exc, MODEL_FAILURES):
+                refund()
             try:
                 detail = to_http(exc).detail
             except Exception:
@@ -91,10 +98,12 @@ async def agent_config(request: Request, service: Service) -> dict[str, object]:
 
 @router.post("/answers", response_model=AgentResponse)
 async def answer(request: AgentRequest, service: Service, http: Request) -> AgentResponse:
-    charge(http, agent_units(http, request.mode))
+    refund = charge(http, agent_units(http, request.mode))
     try:
         return await service.run(request)
     except Exception as exc:
+        if isinstance(exc, MODEL_FAILURES):
+            refund()  # the model service failed, not the visitor
         if not isinstance(exc, PaperNotFoundError | PaperStateError | TimeoutError):
             logger.exception("Agent request failed")
         raise to_http(exc) from exc
@@ -104,8 +113,8 @@ async def answer(request: AgentRequest, service: Service, http: Request) -> Agen
 async def answer_stream(
     request: AgentRequest, service: Service, http: Request
 ) -> StreamingResponse:
-    charge(http, agent_units(http, request.mode))
-    return sse(service.detached(service.stream(request)))
+    refund = charge(http, agent_units(http, request.mode))
+    return sse(service.detached(service.stream(request)), refund)
 
 
 @router.post("/runs/{run_id}/resume", response_model=AgentResponse)
