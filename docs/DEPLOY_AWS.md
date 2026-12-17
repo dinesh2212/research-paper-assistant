@@ -96,6 +96,10 @@ uploads them with the admin token (the backend container already has it from
 `.env.prod`) and waits until they are indexed. The list is in
 `backend/src/research_paper_assistant/demo_library.py`; pass arXiv IDs to load others.
 
+The default list has 50 papers. Every page is embedded through Gemini, so the first load
+takes a while and may reach the free tier's daily limit; papers that fail then can be
+finished the next day with `--retry-failed`.
+
 This is done once per server: the papers and their index stay on its disk across restarts
 and deploys. Running the command again skips papers that are already there.
 

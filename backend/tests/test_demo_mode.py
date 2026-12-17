@@ -262,7 +262,7 @@ def test_a_repeated_run_skips_papers_already_uploaded() -> None:
 
 
 def test_default_list_has_no_duplicates_and_valid_ids() -> None:
-    assert len(set(demo_library.DEFAULT_PAPERS)) == len(demo_library.DEFAULT_PAPERS)
+    assert len(set(demo_library.DEFAULT_PAPERS)) == len(demo_library.DEFAULT_PAPERS) == 50
     assert all(demo_library.ARXIV_ID.match(i) for i in demo_library.DEFAULT_PAPERS)
 
 

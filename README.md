@@ -765,7 +765,8 @@ The same code runs as a public demo when three groups of settings are on
 | `DEMO_MODE=true`, `ADMIN_TOKEN` | Visitors can read the library and ask questions, but uploads, retries, deletes and the request history answer 403. Requests with `Authorization: Bearer <ADMIN_TOKEN>` can still manage the library. A question may use at most `DEMO_MAX_SELECTED_PAPERS` papers (5). The web app hides the upload box and says that questions go to a hosted model. |
 | `RATE_LIMIT_ENABLED=true` | At most `RATE_LIMIT_PER_HOUR` request units per visitor in any rolling hour and `RATE_LIMIT_PER_DAY` for the whole site; an answer or search is 1 unit, an agent run `RATE_LIMIT_AGENT_COST`. Over the limit, the API answers 429 with `Retry-After`. |
 
-The demo library is loaded by `python -m research_paper_assistant.demo_library`,
+The demo library (50 papers on RAG and agents, LLMs in finance, core LLM methods and AI
+safety) is loaded by `python -m research_paper_assistant.demo_library`,
 which reads each paper's licence on arXiv and loads only CC BY, CC BY-SA and CC0
 papers, because the demo shows their text to anyone.
 
