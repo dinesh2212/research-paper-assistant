@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from research_paper_assistant.api.routes import (
     answers,
     app_config,
+    arxiv,
     feedback,
     health,
     papers,
@@ -18,3 +19,4 @@ api_router.include_router(papers.router)
 api_router.include_router(answers.router)
 api_router.include_router(search.router)
 api_router.include_router(feedback.router)
+api_router.include_router(arxiv.router)

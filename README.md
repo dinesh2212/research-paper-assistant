@@ -150,7 +150,9 @@ The frontend provides:
 - live SQLite, Qdrant, and Ollama status reporting
 - empty-library and backend-offline states
 - PDF upload with automatic ingestion-status updates and failure explanations
-- explicit selection of up to 20 ready papers and a question form
+- explicit selection of up to 20 ready papers (5 on the public demo) and a question form
+- a short library list (the ten most recently used papers) with a title search for the rest
+- an arXiv paper finder that suggests papers for a topic or title and loads the ones you choose
 - generated answers with numbered citations and insufficient-evidence handling
 - feedback on each answer, statement and comparison cell, with time, tokens and cost
 - retrieved source excerpts with paper titles and physical PDF page numbers
@@ -239,6 +241,26 @@ Deletion and ingestion retries are available through the API documentation.
 The answer endpoint works in production without enabling the debug retrieval route.
 Streaming chat and conversation history are not implemented.
 
+### Find papers on arXiv
+
+In the paper library, type topic words or a paper's title under **Find papers on
+arXiv** and click **Search arXiv**. Text that could be a title is first looked up as
+one. The app's model then picks the text's key terms (with synonyms), arXiv is
+searched with all of them, and the least important term is dropped and the search
+repeated until ten papers are close matches by meaning (at most five searches; the
+core term is never dropped). Up to 30 papers are listed, best match first: ten at
+first, the rest behind **Show more**, with weak matches marked. Licences are read from
+each paper's arXiv page as the list is shown. Tick papers and click **Load**:
+they are downloaded, indexed like uploads and ticked in your library, ready for your
+question.
+
+Requests to arxiv.org go one at a time, 3 seconds apart, as arXiv asks. On the public
+demo only openly licensed papers can be loaded, at most 5 at a time and 2 request
+units each; visitor-loaded papers unused for 14 days, or beyond 100, are removed. Set
+`ARXIV_FINDER_ENABLED=false` to turn the finder off. `ARXIV_MIN_SCORE` sets the
+close-match score; the right value depends on the embedding model, so check it
+against the scores the list shows.
+
 ## Manual development setup
 
 ```bash
@@ -285,6 +307,9 @@ POST /api/v1/debug/retrieval  Inspect retrieval (development or explicit local o
 POST /api/v1/feedback         Rate an answer, a statement or a comparison cell
 GET /api/v1/metrics/requests  Recent requests: time per stage, tokens, cost, feedback
 GET /api/v1/metrics/summary   Per route: count, errors, p50/p95 latency, tokens, cost
+POST /api/v1/arxiv/search     arXiv papers for a question, ranked by meaning
+GET /api/v1/arxiv/licence/{id} Licence of a paper the finder offered
+POST /api/v1/arxiv/load       Download chosen arXiv papers into the library
 ```
 
 With `AGENT_ENABLED=true` (see [Agentic comparison and literature review](#agentic-comparison-and-literature-review)):
@@ -737,10 +762,11 @@ The same code runs as a public demo when three groups of settings are on
 | Setting | What it does |
 | --- | --- |
 | `MODEL_PROVIDER=openai` with `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_GENERATION_MODEL`, `OPENAI_EMBEDDING_MODEL` | Answers and embeddings come from any OpenAI-compatible API (the demo uses Google Gemini's free tier). The agent reuses these unless `AGENT_*` overrides them. Answers can run in parallel (`OPENAI_MAX_CONCURRENCY`). |
-| `DEMO_MODE=true`, `ADMIN_TOKEN` | Visitors can read the library and ask questions, but uploads, retries, deletes and the request history answer 403. Requests with `Authorization: Bearer <ADMIN_TOKEN>` can still manage the library. The web app hides the upload box and says that questions go to a hosted model. |
+| `DEMO_MODE=true`, `ADMIN_TOKEN` | Visitors can read the library and ask questions, but uploads, retries, deletes and the request history answer 403. Requests with `Authorization: Bearer <ADMIN_TOKEN>` can still manage the library. A question may use at most `DEMO_MAX_SELECTED_PAPERS` papers (5). The web app hides the upload box and says that questions go to a hosted model. |
 | `RATE_LIMIT_ENABLED=true` | At most `RATE_LIMIT_PER_HOUR` request units per visitor in any rolling hour and `RATE_LIMIT_PER_DAY` for the whole site; an answer or search is 1 unit, an agent run `RATE_LIMIT_AGENT_COST`. Over the limit, the API answers 429 with `Retry-After`. |
 
-The demo library is loaded by `python -m research_paper_assistant.demo_library`,
+The demo library (50 papers on RAG and agents, LLMs in finance, core LLM methods and AI
+safety) is loaded by `python -m research_paper_assistant.demo_library`,
 which reads each paper's licence on arXiv and loads only CC BY, CC BY-SA and CC0
 papers, because the demo shows their text to anyone.
 

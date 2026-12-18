@@ -27,6 +27,13 @@ from research_paper_assistant.observability.service import Observability, Pricin
 from research_paper_assistant.observability.store import RequestStore
 from research_paper_assistant.observability.tracing import LangfuseTracer, Tracer
 from research_paper_assistant.services.answers import AnswerService, build_answer_chain
+from research_paper_assistant.services.arxiv import (
+    ArxivClient,
+    ArxivLibrary,
+    FinderLimits,
+    JudgeTermWriter,
+    PaperFinder,
+)
 from research_paper_assistant.services.health import HealthChecker, HealthService
 from research_paper_assistant.services.indexing import (
     Embedder,
@@ -64,6 +71,8 @@ def create_app(
         checkpoint_connection: aiosqlite.Connection | None = None
         verifier: JudgeVerifier | None = None
         support_checker: SupportChecker | None = None
+        arxiv_client: httpx.AsyncClient | None = None
+        term_writer: JudgeTermWriter | None = None
 
         if paper_service is None or health_checker is None:
             database = Database(app_settings.database_url)
@@ -137,6 +146,35 @@ def create_app(
                 else 1,
                 checker=support_checker,
             )
+            if app_settings.arxiv_finder_enabled:
+                arxiv_client = httpx.AsyncClient(timeout=60, follow_redirects=True)
+                arxiv = ArxivClient(
+                    arxiv_client,
+                    app_settings.arxiv_api_url,
+                    app_settings.arxiv_site_url,
+                    interval=app_settings.arxiv_request_interval_seconds,
+                )
+                term_writer = JudgeTermWriter(Judge(judge_config_for_answers(app_settings)))
+                application.state.arxiv_finder = PaperFinder(
+                    arxiv,
+                    ingestion_worker.embedder,
+                    term_writer,
+                    FinderLimits(
+                        per_query=app_settings.arxiv_results_per_query,
+                        wanted=app_settings.arxiv_wanted,
+                        max_shown=app_settings.arxiv_max_shown,
+                        max_rounds=app_settings.arxiv_max_rounds,
+                        min_score=app_settings.arxiv_close_match,
+                        embed_batch=app_settings.embedding_batch_size,
+                    ),
+                )
+                application.state.arxiv_library = ArxivLibrary(
+                    database, runtime_paper_service, arxiv, app_settings.max_pdf_size_bytes
+                )
+                if app_settings.demo_mode:
+                    await application.state.arxiv_library.tidy_demo(
+                        app_settings.arxiv_demo_max_added, app_settings.arxiv_demo_unused_days
+                    )
             if agent_service is None and app_settings.agent_enabled:
                 # Imported here so the optional checkpointer loads only when enabled.
                 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -196,6 +234,10 @@ def create_app(
                 verifier.close()
             if support_checker is not None:
                 support_checker.close()
+            if term_writer is not None:
+                term_writer.close()
+            if arxiv_client is not None:
+                await arxiv_client.aclose()
             if checkpoint_connection is not None:
                 await checkpoint_connection.close()
             if indexing_client is not None:

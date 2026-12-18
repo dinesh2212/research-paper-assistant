@@ -5,6 +5,7 @@ from typing import Literal, cast
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from research_paper_assistant.api.selection import max_arxiv_load, max_selected
 from research_paper_assistant.core.config import Settings
 
 router = APIRouter(tags=["application"])
@@ -15,6 +16,11 @@ class AppConfig(BaseModel):
     library_editable: bool
     model_provider: Literal["ollama", "openai"]
     generation_model: str
+    # Papers one question may use.
+    max_selected_papers: int = 20
+    # arXiv paper finder (change request 2): on, papers per load, open licences only.
+    arxiv_finder: bool = False
+    arxiv_max_per_load: int = 0
 
 
 @router.get("/config", response_model=AppConfig)
@@ -25,4 +31,7 @@ async def app_config(request: Request) -> AppConfig:
         library_editable=not settings.demo_mode,
         model_provider=settings.model_provider,
         generation_model=settings.generation_model,
+        max_selected_papers=max_selected(settings),
+        arxiv_finder=getattr(request.app.state, "arxiv_finder", None) is not None,
+        arxiv_max_per_load=max_arxiv_load(settings),
     )

@@ -121,11 +121,33 @@ class Settings(BaseSettings):
     # token set they are off entirely.
     demo_mode: bool = False
     admin_token: SecretStr | None = Field(default=None, repr=False)
+    # Public demo: papers a visitor may select for one question (20 without the demo).
+    demo_max_selected_papers: int = Field(default=5, ge=1, le=20)
     # Request limits; see api/rate_limit.py. An answer or search costs 1 unit.
     rate_limit_enabled: bool = False
     rate_limit_per_hour: int = Field(default=20, ge=1)
     rate_limit_per_day: int = Field(default=300, ge=1)
     rate_limit_agent_cost: int = Field(default=10, ge=1)
+    # arXiv paper finder (change request 2): search arXiv for a question, load chosen papers.
+    arxiv_finder_enabled: bool = True
+    arxiv_api_url: str = "https://export.arxiv.org/api/query"
+    arxiv_site_url: str = "https://arxiv.org"
+    # arXiv asks automated clients for one request every 3 seconds, one at a time.
+    arxiv_request_interval_seconds: float = Field(default=3.0, ge=0, le=60)
+    arxiv_results_per_query: int = Field(default=30, ge=5, le=100)
+    arxiv_wanted: int = Field(default=10, ge=1, le=30)
+    arxiv_max_shown: int = Field(default=30, ge=1, le=100)
+    arxiv_max_rounds: int = Field(default=5, ge=1, le=6)
+    # Meaning score (cosine similarity) a paper needs to count as a close match. The
+    # scale depends on the embedding model; empty means the default for the provider.
+    arxiv_min_score: float | None = Field(default=None, ge=-1, le=1)
+    arxiv_max_per_load: int = Field(default=10, ge=1, le=30)
+    # Public demo: papers per load, units per paper (a finder search is 1 unit), the
+    # most visitor-loaded papers kept, and days after which an unused one is removed.
+    arxiv_demo_max_per_load: int = Field(default=5, ge=1, le=30)
+    arxiv_demo_paper_units: int = Field(default=2, ge=0, le=50)
+    arxiv_demo_max_added: int = Field(default=100, ge=1)
+    arxiv_demo_unused_days: int = Field(default=14, ge=1)
     # Proxies in front of the API that append to X-Forwarded-For (0: use the peer).
     forwarded_hops: int = Field(default=0, ge=0, le=5)
 
@@ -147,6 +169,14 @@ class Settings(BaseSettings):
     @property
     def generation_model(self) -> str:
         return self.openai_generation_model if self.hosted_models else self.ollama_generation_model
+
+    @property
+    def arxiv_close_match(self) -> float:
+        """Minimum meaning score for a close match; to be checked against real scores."""
+
+        if self.arxiv_min_score is not None:
+            return self.arxiv_min_score
+        return 0.65 if self.hosted_models else 0.45
 
     @property
     def embedding_model(self) -> str:

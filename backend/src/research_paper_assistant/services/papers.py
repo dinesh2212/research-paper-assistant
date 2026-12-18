@@ -10,11 +10,11 @@ from weakref import WeakValueDictionary
 import pymupdf
 from anyio import to_thread
 from fastapi import UploadFile
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from research_paper_assistant.db import Database
-from research_paper_assistant.models import IngestionJob, Paper
+from research_paper_assistant.models import ArxivSource, IngestionJob, Paper, utc_now
 from research_paper_assistant.services.extraction import detect_title
 from research_paper_assistant.services.indexing import IndexingError, QdrantStore
 
@@ -97,6 +97,30 @@ class PaperService:
             if paper is None:
                 raise PaperNotFoundError("Paper not found")
             return paper
+
+    async def find_by_content(self, content: bytes) -> Paper | None:
+        """The stored paper with exactly these bytes, if any."""
+
+        digest = hashlib.sha256(content).hexdigest()
+        async with self._database.session() as session:
+            paper: Paper | None = await session.scalar(select(Paper).where(Paper.sha256 == digest))
+            return paper
+
+    async def mark_used(self, paper_ids: list[UUID]) -> None:
+        """Note that arXiv-finder papers were used, so the demo keeps the ones in use."""
+
+        if not paper_ids:
+            return
+        try:
+            async with self._database.session() as session:
+                await session.execute(
+                    update(ArxivSource)
+                    .where(ArxivSource.paper_id.in_([str(paper_id) for paper_id in paper_ids]))
+                    .values(last_used_at=utc_now())
+                )
+                await session.commit()
+        except SQLAlchemyError:
+            return  # bookkeeping only: never fail a question over it
 
     async def create_paper(self, upload: UploadFile) -> Paper:
         """Validate, store, and persist one PDF upload."""

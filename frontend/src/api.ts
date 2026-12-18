@@ -130,6 +130,11 @@ export interface AppConfig {
   library_editable: boolean;
   model_provider: "ollama" | "openai";
   generation_model: string;
+  /** Change request 2: the arXiv paper finder is on, and how many papers one load may add. */
+  arxiv_finder?: boolean;
+  arxiv_max_per_load?: number;
+  /** Papers one question may use: 20, or fewer on the public demo. */
+  max_selected_papers?: number;
 }
 
 export const LOCAL_APP_CONFIG: AppConfig = {
@@ -137,6 +142,9 @@ export const LOCAL_APP_CONFIG: AppConfig = {
   library_editable: true,
   model_provider: "ollama",
   generation_model: "",
+  arxiv_finder: false,
+  arxiv_max_per_load: 0,
+  max_selected_papers: 20,
 };
 
 /** Falls back to the local workspace when the backend predates /config. */
@@ -414,4 +422,72 @@ export function streamPlanDecision(
     onEvent,
     signal,
   );
+}
+
+// arXiv paper finder (change request 2)
+
+export interface FinderPaper {
+  arxiv_id: string;
+  title: string;
+  authors: string[];
+  year: string;
+  category: string;
+  summary: string;
+  score: number;
+  weak: boolean;
+  url: string;
+}
+
+export interface FinderResponse {
+  terms: { phrase: string; synonyms: string[] }[];
+  rounds: { terms: string[]; results: number; new: number }[];
+  papers: FinderPaper[];
+  in_library: {
+    arxiv_id: string;
+    title: string;
+    paper_id: string;
+    score: number;
+  }[];
+  close_matches: number;
+  note: string;
+  open_licence_only: boolean;
+  max_per_load: number;
+}
+
+export interface LicenceInfo {
+  arxiv_id: string;
+  licence: string;
+  redistributable: boolean;
+}
+
+export interface LoadResult {
+  arxiv_id: string;
+  status: "loaded" | "exists" | "skipped" | "failed";
+  detail: string;
+  paper_id: string | null;
+  licence: string;
+}
+
+export function findOnArxiv(text: string): Promise<FinderResponse> {
+  return requestJson<FinderResponse>("/api/v1/arxiv/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question: text }),
+  });
+}
+
+export function getArxivLicence(arxivId: string): Promise<LicenceInfo> {
+  return requestJson<LicenceInfo>(`/api/v1/arxiv/licence/${arxivId}`);
+}
+
+export async function loadFromArxiv(arxivIds: string[]): Promise<LoadResult[]> {
+  const body = await requestJson<{ results: LoadResult[] }>(
+    "/api/v1/arxiv/load",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ arxiv_ids: arxivIds }),
+    },
+  );
+  return body.results;
 }

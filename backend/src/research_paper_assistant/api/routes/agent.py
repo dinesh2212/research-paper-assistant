@@ -23,6 +23,7 @@ from research_paper_assistant.agent.service import (
     AgentService,
 )
 from research_paper_assistant.api.rate_limit import agent_units, charge
+from research_paper_assistant.api.selection import check_selection
 from research_paper_assistant.services.answers import GenerationError
 from research_paper_assistant.services.indexing import IndexingError
 from research_paper_assistant.services.papers import PaperNotFoundError, PaperStateError
@@ -98,6 +99,7 @@ async def agent_config(request: Request, service: Service) -> dict[str, object]:
 
 @router.post("/answers", response_model=AgentResponse)
 async def answer(request: AgentRequest, service: Service, http: Request) -> AgentResponse:
+    check_selection(http, request.paper_ids)
     refund = charge(http, agent_units(http, request.mode))
     try:
         return await service.run(request)
@@ -113,6 +115,7 @@ async def answer(request: AgentRequest, service: Service, http: Request) -> Agen
 async def answer_stream(
     request: AgentRequest, service: Service, http: Request
 ) -> StreamingResponse:
+    check_selection(http, request.paper_ids)
     refund = charge(http, agent_units(http, request.mode))
     return sse(service.detached(service.stream(request)), refund)
 

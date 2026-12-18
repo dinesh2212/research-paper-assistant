@@ -157,9 +157,3 @@ def agent_units(request: Request, mode: str) -> int:
 
     settings = cast(Settings, request.app.state.settings)
     return 1 if mode == "single_pass" else settings.rate_limit_agent_cost
-
-
-async def limited(request: Request) -> None:
-    """Route dependency: one request unit."""
-
-    charge(request, 1)

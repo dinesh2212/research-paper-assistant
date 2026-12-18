@@ -138,6 +138,41 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Get answer" })).toBeEnabled();
   });
 
+  it("lists ten papers and finds the others by searching titles", async () => {
+    const many = Array.from({ length: 12 }, (_, index) => ({
+      id: `paper-${String(index)}`,
+      title: index === 11 ? "Ragas evaluation" : `Study ${String(index)}`,
+      status: "ready",
+    }));
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      if (input === "/api/v1/config" || input === "/api/v1/agent/config")
+        return Promise.resolve(json({ detail: "Not Found" }, 404));
+      if (input === "/api/v1/health/ready")
+        return Promise.resolve(json(healthResponse));
+      return Promise.resolve(json(many));
+    });
+    render(<App />);
+    expect(
+      await screen.findByText(/Showing your 10 most recently used of 12/),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(10);
+    expect(
+      screen.queryByRole("checkbox", { name: "Ragas evaluation" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Find a paper in the library"), {
+      target: { value: "ragas" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Ragas evaluation" }));
+    fireEvent.change(screen.getByLabelText("Find a paper in the library"), {
+      target: { value: "" },
+    });
+    // A ticked paper stays in the short list after the search is cleared.
+    expect(
+      screen.getByRole("checkbox", { name: "Ragas evaluation" }),
+    ).toBeChecked();
+  });
+
   it("opens the cited page with the passage highlighted", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       if (input === "/api/v1/config" || input === "/api/v1/agent/config")

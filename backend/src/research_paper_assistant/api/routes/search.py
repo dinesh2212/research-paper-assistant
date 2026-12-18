@@ -3,10 +3,11 @@
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from research_paper_assistant.api.dependencies import get_retrieval_service
-from research_paper_assistant.api.rate_limit import limited
+from research_paper_assistant.api.rate_limit import charge
+from research_paper_assistant.api.selection import check_selection
 from research_paper_assistant.schemas.retrieval import RetrievalRequest, RetrievalResponse
 from research_paper_assistant.services.indexing import IndexingError
 from research_paper_assistant.services.papers import PaperNotFoundError, PaperStateError
@@ -16,10 +17,11 @@ router = APIRouter(prefix="/search", tags=["search"])
 logger = logging.getLogger(__name__)
 
 
-@router.post("", response_model=RetrievalResponse, dependencies=[Depends(limited)])
+@router.post("", response_model=RetrievalResponse)
 async def search(
     request: RetrievalRequest,
     service: Annotated[RetrievalService, Depends(get_retrieval_service)],
+    http: Request,
 ) -> RetrievalResponse:
     """Return the passages the answer pipeline would cite, ranked, for the selected papers.
 
@@ -27,6 +29,8 @@ async def search(
     server's ``search_papers`` tool calls.
     """
 
+    check_selection(http, request.paper_ids)
+    charge(http, 1)
     try:
         return await service.retrieve(request)
     except PaperNotFoundError as exc:

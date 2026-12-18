@@ -1,9 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 
 import AgentRunView from "./AgentRun";
+import ArxivFinder from "./ArxivFinder";
 import { withCitations } from "./citations";
 import { downloadMarkdown } from "./exportMarkdown";
 import { AnswerFeedback, ClaimFeedback } from "./Feedback";
+import {
+  loadRecent,
+  markUsed,
+  RECENT_SHOWN,
+  visiblePapers,
+} from "./recentPapers";
 import SourceViewer, { ViewPageButton } from "./SourceViewer";
 import { tokensAndCost } from "./format";
 import { useAgentRun } from "./useAgentRun";
@@ -12,7 +19,11 @@ import {
   getPaper,
   getPapers,
   answerQuestion,
+  findOnArxiv,
+  loadFromArxiv,
   uploadPaper,
+  type FinderResponse,
+  type LoadResult,
   type PaperSummary,
   type AgentConfig,
   type AgentMode,
@@ -26,7 +37,15 @@ interface Props {
   available: boolean;
   /** False in the public demo: the library is fixed and uploads are off. */
   libraryEditable?: boolean;
+  /** Offer to find papers on arXiv and add them to the library. */
+  arxivFinder?: boolean;
+  /** Papers one question may use. */
+  maxSelected?: number;
 }
+
+const READY_WAIT_MS = 10 * 60 * 1000;
+const pause = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function message(error: unknown): string {
   return error instanceof Error
@@ -39,6 +58,8 @@ export default function PaperWorkspace({
   onPapersChange,
   available,
   libraryEditable = true,
+  arxivFinder = false,
+  maxSelected = 20,
 }: Props) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [question, setQuestion] = useState("");
@@ -53,6 +74,15 @@ export default function PaperWorkspace({
   const [mode, setMode] = useState<AgentMode>("auto");
   const [reviewPlan, setReviewPlan] = useState(false);
   const [viewing, setViewing] = useState<ViewableSource | null>(null);
+  const [recent, setRecent] = useState<string[]>(loadRecent);
+  const [libraryQuery, setLibraryQuery] = useState("");
+  const [arxivQuery, setArxivQuery] = useState("");
+  const [finding, setFinding] = useState(false);
+  const [finderError, setFinderError] = useState("");
+  const [finderNotice, setFinderNotice] = useState("");
+  const [finder, setFinder] = useState<FinderResponse | null>(null);
+  const [finderStatus, setFinderStatus] = useState("");
+  const [loadReport, setLoadReport] = useState<LoadResult[]>([]);
   const closeViewer = useCallback(() => setViewing(null), []);
 
   // The agent controls appear only when the backend has the agent switched on.
@@ -105,6 +135,7 @@ export default function PaperWorkspace({
   const selected = selectedIds.filter((id) =>
     papers.some((paper) => paper.id === id && paper.status === "ready"),
   );
+  const shown = visiblePapers(papers, selected, recent, libraryQuery);
 
   async function upload(file: File) {
     setUploading(true);
@@ -112,6 +143,7 @@ export default function PaperWorkspace({
     setNotice("");
     try {
       const paper = await uploadPaper(file);
+      setRecent((previous) => markUsed(previous, [paper.id]));
       const updated = await getPapers();
       onPapersChange(updated);
       setNotice(`${paper.title} uploaded. Select it once its status is ready.`);
@@ -135,18 +167,107 @@ export default function PaperWorkspace({
   }
 
   async function search() {
-    if (searching || !available || !question.trim() || selected.length === 0)
-      return;
+    if (searching || !available || !question.trim()) return;
+    if (selected.length > 0) await answer(selected);
+  }
+
+  async function findPapers() {
+    if (finding || !available || !arxivQuery.trim()) return;
+    setFinding(true);
+    setFinderError("");
+    setFinderNotice("");
+    setFinder(null);
+    setLoadReport([]);
+    setFinderStatus("Searching arXiv and ranking the papers by meaning…");
+    try {
+      setFinder(await findOnArxiv(arxivQuery.trim()));
+    } catch (error) {
+      setFinderError(message(error));
+    } finally {
+      setFinderStatus("");
+      setFinding(false);
+    }
+  }
+
+  /** Add the chosen papers to the library and tick them, ready for a question. */
+  async function loadPapers(arxivIds: string[], libraryIds: string[]) {
+    setFinding(true);
+    setFinderError("");
+    try {
+      let report: LoadResult[] = [];
+      if (arxivIds.length > 0) {
+        setFinderStatus(
+          `Downloading ${String(arxivIds.length)} ${arxivIds.length === 1 ? "paper" : "papers"} from arXiv (about ${String(arxivIds.length * 6)} seconds)…`,
+        );
+        report = await loadFromArxiv(arxivIds);
+        setLoadReport(report);
+      }
+      const added = report
+        .filter((item) => item.status === "loaded" || item.status === "exists")
+        .map((item) => item.paper_id)
+        .filter((id): id is string => id !== null);
+
+      // New papers are indexed in the background; wait until they are ready.
+      let library = papers;
+      const started = Date.now();
+      for (;;) {
+        library = await getPapers();
+        onPapersChange(library);
+        const waiting = added.filter((id) =>
+          library.some(
+            (paper) =>
+              paper.id === id &&
+              ["pending", "processing"].includes(paper.status),
+          ),
+        );
+        if (waiting.length === 0 || Date.now() - started > READY_WAIT_MS) break;
+        setFinderStatus(
+          `Reading and indexing ${String(waiting.length)} new ${waiting.length === 1 ? "paper" : "papers"}…`,
+        );
+        await pause(3000);
+      }
+      const isReady = (id: string) =>
+        library.some((paper) => paper.id === id && paper.status === "ready");
+      const ready = [...new Set([...added, ...libraryIds])].filter(isReady);
+      // Papers may have been ticked or unticked while these were loading.
+      setSelectedIds((current) =>
+        [...new Set([...current.filter(isReady), ...ready])].slice(
+          0,
+          maxSelected,
+        ),
+      );
+      setRecent((previous) => markUsed(previous, ready));
+      setLibraryQuery("");
+      setFinder(null);
+      if (ready.length === 0) {
+        setFinderError(
+          "None of the chosen papers could be loaded; see the list below.",
+        );
+      } else {
+        setFinderNotice(
+          `${String(ready.length)} ${ready.length === 1 ? "paper" : "papers"} from the arXiv search ticked in your library. You can now ask your question.`,
+        );
+      }
+    } catch (error) {
+      setFinderError(message(error));
+    } finally {
+      setFinderStatus("");
+      setFinding(false);
+    }
+  }
+
+  async function answer(ids: string[]) {
     setSearching(true);
     setSearchError("");
     setResult(null);
     setViewing(null);
+    setRecent((previous) => markUsed(previous, ids));
     agent.clear();
     if (agentConfig && mode !== "single_pass") {
       agent.start({
         question: question.trim(),
-        paperIds: selected,
-        titles: selected.map(
+        paperIds: ids,
+        titles: ids.map(
           (id) => papers.find((paper) => paper.id === id)?.title ?? id,
         ),
         mode,
@@ -155,7 +276,7 @@ export default function PaperWorkspace({
       return;
     }
     try {
-      setResult(await answerQuestion(question.trim(), selected));
+      setResult(await answerQuestion(question.trim(), ids));
     } catch (error) {
       setSearchError(message(error));
     } finally {
@@ -175,8 +296,10 @@ export default function PaperWorkspace({
         </div>
         {!libraryEditable && (
           <p className="demo-note">
-            This demo has a fixed library of openly licensed arXiv papers. Run
-            the app on your own machine to upload your own PDFs.
+            {arxivFinder
+              ? "This demo has a library of openly licensed arXiv papers, and you can add more from arXiv below."
+              : "This demo has a fixed library of openly licensed arXiv papers."}{" "}
+            Run the app on your own machine to upload your own PDFs.
           </p>
         )}
         {libraryEditable && (
@@ -217,49 +340,138 @@ export default function PaperWorkspace({
         {papers.length > 0 && (
           <>
             <p className="selection-hint">
-              Select up to 20 ready papers to search. {selected.length}{" "}
-              selected.
+              Select up to {maxSelected} ready papers per question.{" "}
+              {selected.length} selected.
             </p>
-            <ul className="paper-list">
-              {papers.map((paper) => (
-                <li key={paper.id} className="paper-row">
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={selected.includes(paper.id)}
-                      disabled={
-                        !available ||
-                        searching ||
-                        paper.status !== "ready" ||
-                        (selected.length >= 20 && !selected.includes(paper.id))
-                      }
-                      onChange={(event) =>
-                        setSelectedIds(
-                          event.target.checked
-                            ? [...selected, paper.id]
-                            : selected.filter((id) => id !== paper.id),
-                        )
-                      }
-                    />
-                    <span>{paper.title}</span>
-                  </label>
-                  <small>{paper.status}</small>
-                  {paper.status === "failed" && (
-                    <div className="paper-failure">
-                      <button
-                        type="button"
-                        className="refresh-button"
-                        onClick={() => void showFailure(paper.id)}
-                      >
-                        Why did processing fail?
-                      </button>
-                      {failures[paper.id] && <p>{failures[paper.id]}</p>}
-                    </div>
-                  )}
+            {papers.length > RECENT_SHOWN && (
+              <div className="library-search">
+                <label htmlFor="library-search">
+                  Find a paper in the library
+                </label>
+                <input
+                  id="library-search"
+                  type="search"
+                  value={libraryQuery}
+                  placeholder="Words from the title"
+                  onChange={(event) => setLibraryQuery(event.target.value)}
+                />
+                <p>
+                  {libraryQuery.trim()
+                    ? `${String(shown.length)} of ${String(papers.length)} papers match.`
+                    : `Showing your ${String(shown.length)} most recently used of ${String(papers.length)} papers. Search to find the others.`}
+                </p>
+              </div>
+            )}
+          </>
+        )}
+        {arxivFinder && (
+          <form
+            className="library-search arxiv-search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void findPapers();
+            }}
+          >
+            <label htmlFor="arxiv-search">Find papers on arXiv</label>
+            <div className="arxiv-search-row">
+              <input
+                id="arxiv-search"
+                type="search"
+                value={arxivQuery}
+                maxLength={300}
+                placeholder="Topic words or a paper's title"
+                disabled={finding}
+                onChange={(event) => setArxivQuery(event.target.value)}
+              />
+              <button
+                type="submit"
+                className="primary-button"
+                disabled={!available || finding || !arxivQuery.trim()}
+              >
+                {finding ? "Working…" : "Search arXiv"}
+              </button>
+            </div>
+            <p>
+              You choose which papers to load. They are added to your library
+              and ticked, ready for your question.
+            </p>
+          </form>
+        )}
+        {(finderStatus || finderNotice) && (
+          <p role="status">{finderStatus || finderNotice}</p>
+        )}
+        {finder && (
+          <ArxivFinder
+            result={finder}
+            busy={finding}
+            selectedCount={selected.length}
+            maxSelected={maxSelected}
+            onLoad={(arxivIds, libraryIds) =>
+              void loadPapers(arxivIds, libraryIds)
+            }
+            onClose={() => setFinder(null)}
+          />
+        )}
+        {finderError && (
+          <p role="alert" className="inline-error">
+            {finderError}
+          </p>
+        )}
+        {loadReport.some((item) => item.status !== "loaded") && (
+          <ul className="load-report" aria-label="arXiv papers not loaded">
+            {loadReport
+              .filter((item) => item.status !== "loaded")
+              .map((item) => (
+                <li key={item.arxiv_id}>
+                  {item.arxiv_id}:{" "}
+                  {item.status === "exists"
+                    ? "already in your library, used as it is"
+                    : item.detail}
                 </li>
               ))}
-            </ul>
-          </>
+          </ul>
+        )}
+        {papers.length > 0 && (
+          <ul className="paper-list">
+            {shown.map((paper) => (
+              <li key={paper.id} className="paper-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(paper.id)}
+                    disabled={
+                      !available ||
+                      searching ||
+                      paper.status !== "ready" ||
+                      (selected.length >= maxSelected &&
+                        !selected.includes(paper.id))
+                    }
+                    onChange={(event) =>
+                      setSelectedIds(
+                        event.target.checked
+                          ? [...selected, paper.id]
+                          : selected.filter((id) => id !== paper.id),
+                      )
+                    }
+                  />
+                  <span>{paper.title}</span>
+                </label>
+                <small>{paper.status}</small>
+                {paper.status === "failed" && (
+                  <div className="paper-failure">
+                    <button
+                      type="button"
+                      className="refresh-button"
+                      onClick={() => void showFailure(paper.id)}
+                    >
+                      Why did processing fail?
+                    </button>
+                    {failures[paper.id] && <p>{failures[paper.id]}</p>}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
         )}
       </article>
 
