@@ -169,7 +169,10 @@ def test_admin_token_is_not_shown_in_settings_repr(settings: Settings) -> None:
 
 
 def abs_page(licence: str) -> str:
-    return f'<html><a href="{licence}">view license</a></html>'
+    return (
+        '<html><a href="https://creativecommons.org/licenses/by/4.0/">unrelated link</a>'
+        f'<a href="{licence}" title="Rights to this article">view license</a></html>'
+    )
 
 
 class FakeWeb:

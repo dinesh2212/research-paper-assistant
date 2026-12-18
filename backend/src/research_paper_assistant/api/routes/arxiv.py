@@ -14,12 +14,12 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from research_paper_assistant.api.rate_limit import charge
+from research_paper_assistant.arxiv_licences import is_redistributable
 from research_paper_assistant.core.config import Settings
 from research_paper_assistant.services.arxiv import (
     ArxivError,
     ArxivLibrary,
     PaperFinder,
-    is_redistributable,
 )
 
 router = APIRouter(prefix="/arxiv", tags=["arxiv"])

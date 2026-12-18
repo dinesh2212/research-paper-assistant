@@ -22,6 +22,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from research_paper_assistant.arxiv_licences import article_licence, is_redistributable
+
 # Openly licensed papers on the demo's four topics. Titles and licences were read from
 # arXiv on 17 Dec 2026 (CC BY 4.0 unless noted) and are checked again at load time.
 DEFAULT_PAPERS: tuple[str, ...] = (
@@ -81,13 +83,6 @@ DEFAULT_PAPERS: tuple[str, ...] = (
     "2503.18813",  # Defeating Prompt Injections by Design
 )
 
-# Licences that let anyone redistribute the full text, including commercially.
-REDISTRIBUTABLE = re.compile(
-    r"creativecommons\.org/(licenses/(by|by-sa)/\d\.\d|publicdomain/zero/1\.0)/?$"
-)
-LICENSE_LINK = re.compile(
-    r"https?://(creativecommons\.org/[a-z/.\-0-9]+|arxiv\.org/licenses/[a-z/.\-0-9]+)"
-)
 ARXIV_ID = re.compile(r"^\d{4}\.\d{4,5}(v\d+)?$")
 USER_AGENT = "research-paper-assistant-demo-loader/1.0 (+https://github.com/dinesh2212)"
 
@@ -108,11 +103,10 @@ def arxiv_license(client: httpx.Client, arxiv_id: str) -> str:
 
     response = client.get(f"https://arxiv.org/abs/{arxiv_id}")
     response.raise_for_status()
-    links = [match.group(1).rstrip("/") + "/" for match in LICENSE_LINK.finditer(response.text)]
-    licences = [link for link in links if "creativecommons" in link or "/licenses/" in link]
-    if not licences:
+    licence = article_licence(response.text)
+    if not licence:
         raise LoadError("no licence link found on the arXiv page")
-    return licences[0]
+    return licence
 
 
 def load(
@@ -153,7 +147,7 @@ def load(
         asked_arxiv = True
         try:
             licence = arxiv_license(client, arxiv_id)
-            if not REDISTRIBUTABLE.search(licence.rstrip("/")):
+            if not is_redistributable(licence):
                 outcomes.append(Outcome(arxiv_id, "skipped", f"licence {licence}"))
                 continue
             pause(3)

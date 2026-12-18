@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from starlette.datastructures import Headers
 
+from research_paper_assistant.arxiv_licences import article_licence, is_redistributable
 from research_paper_assistant.db import Database
 from research_paper_assistant.evaluation.judge import Judge, JudgeError
 from research_paper_assistant.models import ArxivSource
@@ -54,13 +55,6 @@ ARXIV = "{http://arxiv.org/schemas/atom}"
 # New-style (2501.01234) and old-style (cs/0101001) identifiers, without the version.
 ARXIV_ID = re.compile(r"^(\d{4}\.\d{4,5}|[a-z\-]+(\.[A-Z]{2})?/\d{7})$")
 ID_IN_URL = re.compile(r"arxiv\.org/abs/(.+?)(v\d+)?$")
-LICENCE_LINK = re.compile(
-    r"https?://(creativecommons\.org/[a-z/.\-0-9]+|arxiv\.org/licenses/[a-z/.\-0-9]+)"
-)
-# Licences that let anyone redistribute the full text, including commercially.
-REDISTRIBUTABLE = re.compile(
-    r"creativecommons\.org/(licenses/(by|by-sa)/\d\.\d|publicdomain/zero/1\.0)/?$"
-)
 FINDER_INSTRUCTION = "Given a research question, retrieve paper abstracts that help answer it"
 USER_AGENT = (
     "research-paper-assistant-arxiv-finder/1.0 "
@@ -252,10 +246,6 @@ def cosine(left: Sequence[float], right: Sequence[float]) -> float:
     return dot / norm if norm else 0.0
 
 
-def is_redistributable(licence: str) -> bool:
-    return bool(licence) and bool(REDISTRIBUTABLE.search(licence.rstrip("/")))
-
-
 class ArxivClient:
     """Every request to arxiv.org, one at a time and at least ``interval`` seconds apart."""
 
@@ -320,11 +310,7 @@ class ArxivClient:
 
         if arxiv_id not in self._licences:
             response = await self._get(f"{self._site_url}/abs/{arxiv_id}")
-            links = [
-                match.group(1).rstrip("/") + "/" for match in LICENCE_LINK.finditer(response.text)
-            ]
-            found = [link for link in links if "creativecommons" in link or "/licenses/" in link]
-            self._licences[arxiv_id] = found[0] if found else ""
+            self._licences[arxiv_id] = article_licence(response.text)
         return self._licences[arxiv_id]
 
     async def pdf(self, arxiv_id: str, max_bytes: int) -> bytes:
@@ -623,5 +609,4 @@ __all__ = [
     "LoadOutcome",
     "PaperFinder",
     "build_query",
-    "is_redistributable",
 ]

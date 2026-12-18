@@ -7,6 +7,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from research_paper_assistant.arxiv_licences import is_redistributable
 from research_paper_assistant.core.config import Settings
 from research_paper_assistant.db import Database
 from research_paper_assistant.evaluation.judge import JudgeError
@@ -22,7 +23,6 @@ from research_paper_assistant.services.arxiv import (
     PaperFinder,
     build_query,
     fallback_terms,
-    is_redistributable,
     parse_feed,
     tidy_terms,
     title_query,
@@ -219,7 +219,11 @@ async def test_licences_are_read_from_the_abstract_page_once() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         pages.append(request.url.path)
-        return httpx.Response(200, text=f'<a href="http://{CC_BY}">licence</a>')
+        return httpx.Response(
+            200,
+            text=f'<a href="http://{ARXIV_ONLY}">unrelated link</a>'
+            f'<a href="http://{CC_BY}" title="Rights to this article">view license</a>',
+        )
 
     client = arxiv_client(handler, [])
     assert await client.licence("2401.00001") == CC_BY
