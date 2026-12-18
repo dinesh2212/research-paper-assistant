@@ -402,6 +402,31 @@ async def test_the_demo_removes_unused_and_least_recently_used_added_papers(
     assert await loader.tidy_demo(max_added=100, unused_days=14) == [loaded[ids[0]]]
 
 
+async def test_demo_retention_preserves_starters_and_does_not_evict_for_a_rejected_load(
+    database: Database, paper_service: PaperService
+) -> None:
+    starter, older, closed, newer = "2310.11511", "2401.00001", "2401.00002", "2401.00003"
+    site = StubSite(
+        {starter: CC_BY, older: CC_BY, closed: ARXIV_ONLY, newer: CC_BY},
+        {i: make_pdf(f"Paper {i}") for i in (starter, older, newer)},
+    )
+    now = [datetime(2026, 12, 1, tzinfo=UTC)]
+    loader = library(database, paper_service, site, now)
+    await loader.load([starter], demo=True, demo_max_added=1)
+    await loader.load([older], demo=True, demo_max_added=1)
+    now[0] += timedelta(days=1)
+
+    (outcome,) = await loader.load([closed], demo=True, demo_max_added=1)
+    assert outcome.status == "skipped"
+    assert set(await loader.known()) == {starter, older}
+
+    await loader.load([newer], demo=True, demo_max_added=1)
+    assert set(await loader.known()) == {starter, newer}
+    now[0] += timedelta(days=20)
+    await loader.tidy_demo(1, 14)
+    assert set(await loader.known()) == {starter}
+
+
 # Routes
 
 

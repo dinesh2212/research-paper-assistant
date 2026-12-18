@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from research_paper_assistant.api.rate_limit import charge
+from research_paper_assistant.api.selection import max_arxiv_load
 from research_paper_assistant.arxiv_licences import is_redistributable
 from research_paper_assistant.core.config import Settings
 from research_paper_assistant.services.arxiv import (
@@ -108,10 +109,6 @@ def _finder(request: Request) -> tuple[PaperFinder, ArxivLibrary]:
     return cast(PaperFinder, finder), cast(ArxivLibrary, library)
 
 
-def _max_per_load(settings: Settings) -> int:
-    return settings.arxiv_demo_max_per_load if settings.demo_mode else settings.arxiv_max_per_load
-
-
 @router.post("/search", response_model=FinderResponse)
 async def search_arxiv(body: FinderRequest, request: Request) -> FinderResponse:
     finder, library = _finder(request)
@@ -157,7 +154,7 @@ async def search_arxiv(body: FinderRequest, request: Request) -> FinderResponse:
         close_matches=result.close_matches,
         note=result.note,
         open_licence_only=settings.demo_mode,
-        max_per_load=_max_per_load(settings),
+        max_per_load=max_arxiv_load(settings),
     )
 
 
@@ -182,7 +179,7 @@ async def load_arxiv(body: LoadRequest, request: Request) -> LoadResponse:
     finder, library = _finder(request)
     settings = _settings(request)
     ids = list(dict.fromkeys(body.arxiv_ids))
-    limit = _max_per_load(settings)
+    limit = max_arxiv_load(settings)
     if len(ids) > limit:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

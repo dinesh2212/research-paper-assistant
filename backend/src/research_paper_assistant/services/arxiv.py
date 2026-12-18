@@ -39,6 +39,7 @@ from starlette.datastructures import Headers
 
 from research_paper_assistant.arxiv_licences import article_licence, is_redistributable
 from research_paper_assistant.db import Database
+from research_paper_assistant.demo_library import DEFAULT_PAPERS
 from research_paper_assistant.evaluation.judge import Judge, JudgeError
 from research_paper_assistant.models import ArxivSource
 from research_paper_assistant.services.indexing import Embedder
@@ -500,8 +501,6 @@ class ArxivLibrary:
     ) -> list[LoadOutcome]:
         async with self._load_lock:
             known = await self.known()
-            if demo:
-                await self.tidy_demo(demo_max_added, demo_unused_days, room_for=len(arxiv_ids))
             outcomes = []
             for arxiv_id in arxiv_ids:
                 if arxiv_id in known:
@@ -510,6 +509,8 @@ class ArxivLibrary:
                     )
                     continue
                 outcomes.append(await self._load_one(arxiv_id, demo))
+            if demo and any(item.status == "loaded" for item in outcomes):
+                await self.tidy_demo(demo_max_added, demo_unused_days)
             return outcomes
 
     async def _load_one(self, arxiv_id: str, demo: bool) -> LoadOutcome:
@@ -549,7 +550,9 @@ class ArxivLibrary:
                         paper_id=paper.id,
                         arxiv_id=arxiv_id,
                         licence=licence,
-                        added_in_demo=demo and status == "loaded",
+                        added_in_demo=demo
+                        and status == "loaded"
+                        and arxiv_id not in DEFAULT_PAPERS,
                         last_used_at=self._clock(),
                     )
                 )
@@ -565,8 +568,11 @@ class ArxivLibrary:
             rows = list(
                 await session.scalars(
                     select(ArxivSource)
-                    .where(ArxivSource.added_in_demo.is_(True))
-                    .order_by(ArxivSource.last_used_at)
+                    .where(
+                        ArxivSource.added_in_demo.is_(True),
+                        ArxivSource.arxiv_id.not_in(DEFAULT_PAPERS),
+                    )
+                    .order_by(ArxivSource.last_used_at, ArxivSource.paper_id)
                 )
             )
         remove = [row.paper_id for row in rows if _aware(row.last_used_at) < cutoff]
@@ -586,7 +592,9 @@ class ArxivLibrary:
     async def added_count(self) -> int:
         async with self._database.session() as session:
             count = await session.scalar(
-                select(func.count()).select_from(ArxivSource).where(ArxivSource.added_in_demo)
+                select(func.count())
+                .select_from(ArxivSource)
+                .where(ArxivSource.added_in_demo, ArxivSource.arxiv_id.not_in(DEFAULT_PAPERS))
             )
             return int(count or 0)
 

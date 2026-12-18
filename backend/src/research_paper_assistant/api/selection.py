@@ -15,6 +15,12 @@ def max_selected(settings: Settings) -> int:
     return settings.demo_max_selected_papers if settings.demo_mode else MAX_SELECTED
 
 
+def max_arxiv_load(settings: Settings) -> int:
+    if settings.demo_mode:
+        return min(settings.arxiv_demo_max_per_load, settings.arxiv_demo_max_added)
+    return settings.arxiv_max_per_load
+
+
 def check_selection(request: Request, paper_ids: Sequence[UUID]) -> None:
     """Refuse a question over too many papers. Call before charging request units."""
 

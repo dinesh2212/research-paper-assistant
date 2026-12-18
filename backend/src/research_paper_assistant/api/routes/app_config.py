@@ -5,7 +5,7 @@ from typing import Literal, cast
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from research_paper_assistant.api.selection import max_selected
+from research_paper_assistant.api.selection import max_arxiv_load, max_selected
 from research_paper_assistant.core.config import Settings
 
 router = APIRouter(tags=["application"])
@@ -33,7 +33,5 @@ async def app_config(request: Request) -> AppConfig:
         generation_model=settings.generation_model,
         max_selected_papers=max_selected(settings),
         arxiv_finder=getattr(request.app.state, "arxiv_finder", None) is not None,
-        arxiv_max_per_load=(
-            settings.arxiv_demo_max_per_load if settings.demo_mode else settings.arxiv_max_per_load
-        ),
+        arxiv_max_per_load=max_arxiv_load(settings),
     )
