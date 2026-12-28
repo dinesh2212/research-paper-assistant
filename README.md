@@ -10,11 +10,17 @@ the same app as a free public demo on AWS ([how](#public-demo-on-aws)).
 
 **Live demo:** <!-- add https://<name>.duckdns.org once deployed --> not deployed yet.
 
-<!-- Demo: add docs/demo.gif here (upload a paper, ask a question, open a cited page). -->
+[![Demo video: upload a paper, pick papers from the library and arXiv, ask one question across all of them, and open a cited page](docs/demo-poster.jpg)](docs/demo.mp4)
+
+**Demo video (2.5 min, [MP4](docs/demo.mp4)):** upload a PDF, pick papers from the
+library, find and load papers from arXiv, ask one question across all seven, watch the
+agent plan and check its claims, and open a cited page with the passage highlighted.
+Waits are cut and slow parts sped up, as the captions show; answers came from the
+local `gemma4:12b`.
 
 **Stack:** Python 3.12 · FastAPI · SQLAlchemy + SQLite · PyMuPDF · Qdrant ·
 Ollama (`gemma4:12b` for answers, `qwen3-embedding:0.6b` for embeddings) ·
-LangChain · React + strict TypeScript (Vite) · Docker Compose · Nginx ·
+LangChain · LangGraph · MCP · React + strict TypeScript (Vite) · Docker Compose · Nginx ·
 public demo: AWS EC2 (Graviton), Caddy (HTTPS), Gemini API (free tier)
 
 ## Results so far
@@ -24,7 +30,8 @@ public demo: AWS EC2 (Graviton), Caddy (HTTPS), Gemini API (free tier)
 | Retrieval top-1 accuracy | 9/9 (100%) | Synthetic smoke baseline: 3 PDFs, 9 labelled pages ([details](evals/RETRIEVAL_BASELINE_RESULTS.md)) |
 | Retrieval hit-at-3 | 9/9 (100%) | Same baseline |
 | Excerpt-to-page match | 9/9 | Every returned excerpt matched its cited page |
-| Backend tests | 326 passing on Python 3.14 (2026-12-02) | Validation, evaluation metrics, hybrid retrieval, token budgets, retries, concurrent deletion, hosted models, demo mode and rate limits |
+| Backend tests | 400 passing on Python 3.14 (2026-12-21) | Validation, evaluation metrics, hybrid retrieval, token budgets, retries, concurrent deletion, hosted models, demo mode, rate limits, the agent, the MCP server and the arXiv finder |
+| Web app tests | 51 passing (2026-12-21) | Library, arXiv finder, answers, citation highlighting, Markdown export, feedback and agent runs |
 
 These numbers verify that the pipeline works end to end. They aren't a benchmark
 of answer quality on real papers; that evaluation is the next item on the roadmap.
@@ -32,26 +39,50 @@ of answer quality on real papers; that evaluation is the next item on the roadma
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     UI["React + TypeScript UI<br/>(served by Nginx)"] -->|"/api/v1"| API["FastAPI backend"]
+    MCP["MCP server (rpa-mcp)<br/>read-only, for desktop AI assistants"] --> API
+    API -.->|"optional traces,<br/>latency and cost"| LF["Langfuse"]
 
     subgraph Ingestion
-        API -->|"upload: validate, hash, store"| DB[("SQLite<br/>papers + job queue")]
-        API --> FILES[("PDF storage<br/>UUID file names")]
-        WORKER["Ingestion worker"] -->|"poll jobs"| DB
-        WORKER -->|"extract pages<br/>(PyMuPDF), chunk"| FILES
-        WORKER -->|"embed chunks"| EMB["Ollama<br/>qwen3-embedding:0.6b"]
-        WORKER -->|"upsert vectors<br/>+ page payloads"| VEC[("Qdrant")]
+        direction TB
+        UP["Upload: validate, hash, store"]
+        ARX["arXiv finder: search,<br/>check licence, download"]
+        DB[("SQLite<br/>papers, job queue,<br/>agent checkpoints")]
+        FILES[("PDF storage<br/>UUID file names")]
+        WORKER["Ingestion worker:<br/>extract pages (PyMuPDF), chunk"]
+        UP --> DB
+        UP --> FILES
+        ARX --> UP
+        WORKER -->|"poll jobs"| DB
+        WORKER --> FILES
     end
 
     subgraph Answering
-        API -->|"question + selected papers"| RET["Retrieval service"]
-        RET -->|"embed query"| EMB
-        RET -->|"filtered search, 20 candidates"| VEC
-        RET -->|"MMR: up to 8 diverse passages"| ANS["Answer service<br/>(LangChain)"]
-        ANS -->|"structured output"| LLM["Ollama<br/>gemma4:12b"]
-        ANS -->|"validate citations<br/>or abstain"| API
+        direction TB
+        ROUTE{"Auto mode"}
+        RET["Retrieval: dense or hybrid search,<br/>optional reranker, MMR"]
+        ANS["Answer service (LangChain):<br/>validate citations or abstain"]
+        AGENT["Agent (LangGraph): plan, search each<br/>paper, verify claims, re-plan"]
+        ROUTE -->|"quick answer"| RET --> ANS
+        ROUTE -->|"deep comparison"| AGENT
+        AGENT --> RET
     end
+
+    API --> UP
+    API --> ARX
+    API -->|"question + selected papers"| ROUTE
+
+    EMB["Embedding model<br/>Ollama qwen3-embedding:0.6b<br/>or Gemini (demo)"]
+    VEC[("Qdrant<br/>dense + BM25 vectors")]
+    LLM["Answer model<br/>Ollama gemma4:12b<br/>or Gemini (demo)"]
+
+    WORKER --> EMB
+    WORKER --> VEC
+    RET --> EMB
+    RET --> VEC
+    ANS --> LLM
+    AGENT --> LLM
 ```
 
 ## Design decisions
